@@ -237,9 +237,9 @@ With `bigint`, the crate supports:
 
 - `IdentifierUint<LIMBS>` and `ValueUint<LIMBS>`
 - `IdentifierBoxedUint<BITS>` and `ValueBoxedUint<BITS>` with `alloc`
-- `IdentifierResidue<MOD, LIMBS>` and `ValueResidue<MOD, LIMBS>`
 - `IdentifierConstMontyResidue<MOD, LIMBS>` and
-  `ValueConstMontyResidue<MOD, LIMBS>`
+  `ValueConstMontyResidue<MOD, LIMBS>`; `IdentifierResidue<MOD, LIMBS>` and
+  `ValueResidue<MOD, LIMBS>` are aliases for them
 - Runtime-modulus `IdentifierMontyResidue<LIMBS>` and
   `ValueMontyResidue<LIMBS>` helpers
 

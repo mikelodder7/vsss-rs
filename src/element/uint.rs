@@ -1,10 +1,7 @@
 //! Share element and identifier implementations using `Uint<LIMBS>` from
 //! `crypto-bigint`.
 //!
-use core::{
-    fmt::{self, Display, Formatter},
-    ops::{Deref, DerefMut},
-};
+use core::fmt::{self, Display, Formatter};
 use crypto_bigint::{Encoding, NonZero, Random, Uint};
 use ctutils::Choice;
 use rand_core::CryptoRng;
@@ -24,68 +21,15 @@ pub struct IdentifierUint<const LIMBS: usize>(pub Uint<LIMBS>)
 where
     Uint<LIMBS>: Encoding;
 
+impl_newtype_access!(impl[const LIMBS: usize] IdentifierUint<LIMBS> => Uint<LIMBS> where Uint<LIMBS>: Encoding);
+impl_newtype_into!(impl[const LIMBS: usize] IdentifierUint<LIMBS> => Uint<LIMBS> where Uint<LIMBS>: Encoding);
+
 impl<const LIMBS: usize> Display for IdentifierUint<LIMBS>
 where
     Uint<LIMBS>: Encoding,
 {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{:x}", self.0)
-    }
-}
-
-impl<const LIMBS: usize> Deref for IdentifierUint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    type Target = Uint<LIMBS>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<const LIMBS: usize> DerefMut for IdentifierUint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<const LIMBS: usize> AsRef<Uint<LIMBS>> for IdentifierUint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_ref(&self) -> &Uint<LIMBS> {
-        &self.0
-    }
-}
-
-impl<const LIMBS: usize> AsMut<Uint<LIMBS>> for IdentifierUint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_mut(&mut self) -> &mut Uint<LIMBS> {
-        &mut self.0
-    }
-}
-
-impl<const LIMBS: usize> From<Uint<LIMBS>> for IdentifierUint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: Uint<LIMBS>) -> Self {
-        Self(value)
-    }
-}
-
-impl<const LIMBS: usize> From<IdentifierUint<LIMBS>> for Uint<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: IdentifierUint<LIMBS>) -> Self {
-        value.0
     }
 }
 
@@ -103,8 +47,7 @@ where
     type Inner = Uint<LIMBS>;
 
     fn random(mut rng: impl CryptoRng) -> Self {
-        let inner = Uint::<LIMBS>::random_from_rng(&mut rng);
-        Self(inner)
+        Self(Uint::<LIMBS>::random_from_rng(&mut rng))
     }
 
     fn zero() -> Self {
@@ -124,8 +67,9 @@ where
     }
 
     fn deserialize(serialized: &Self::Serialization) -> VsssResult<Self> {
-        let inner = <Uint<LIMBS> as Encoding>::from_be_bytes(serialized.clone());
-        Ok(Self(inner))
+        Ok(Self(<Uint<LIMBS> as Encoding>::from_be_bytes(
+            serialized.clone(),
+        )))
     }
 
     fn from_slice(vec: &[u8]) -> VsssResult<Self> {
@@ -163,72 +107,42 @@ where
     pub const ZERO: Self = Self(Uint::<LIMBS>::ZERO);
     /// Identifier with the value 1.
     pub const ONE: Self = Self(Uint::<LIMBS>::ONE);
-
-    /// Convert from a fixed-size byte array.
-    pub fn from_fixed_array(array: &<Uint<LIMBS> as Encoding>::Repr) -> Self {
-        Self(<Uint<LIMBS> as Encoding>::from_be_bytes(array.clone()))
-    }
-
-    /// Convert to a fixed-size byte array.
-    pub fn to_fixed_array(self) -> <Uint<LIMBS> as Encoding>::Repr {
-        <Uint<LIMBS> as Encoding>::to_be_bytes(&self.0)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::IdentifierUint;
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{Error, ShareElement, ShareIdentifier};
     use crypto_bigint::Uint;
+    use std::string::ToString;
 
     #[test]
     fn crypto_bigint_identifier_share_element_methods_round_trip() {
         let bytes = [0, 0, 0, 0, 0, 0, 0, 9];
         let identifier = IdentifierUint::<1>::from_slice(&bytes).unwrap();
-        let serialized = identifier.serialize();
-
-        assert_eq!(serialized.as_ref(), bytes.as_slice());
-        assert_eq!(
-            IdentifierUint::<1>::deserialize(&serialized),
-            Ok(identifier)
-        );
-        assert_eq!(
-            IdentifierUint::<1>::from_fixed_array(&serialized),
-            identifier
-        );
-        assert_eq!(identifier.to_fixed_array().as_ref(), bytes.as_slice());
-        assert_eq!(identifier.to_vec(), bytes);
+        assert_share_identifier_round_trip(&identifier, &bytes);
+        assert_eq!(identifier.to_string(), "0000000000000009");
         assert_eq!(
             IdentifierUint::<1>::from_slice(&[1, 2]),
             Err(Error::InvalidShareElement)
         );
         assert_eq!(IdentifierUint::<1>::ZERO, IdentifierUint::<1>::zero());
         assert_eq!(IdentifierUint::<1>::ONE, IdentifierUint::<1>::one());
-        assert_eq!(IdentifierUint::<1>::zero().is_zero().to_u8(), 1);
-        assert_eq!(IdentifierUint::<1>::one().is_zero().to_u8(), 0);
 
         let inner: Uint<1> = identifier.into();
-        assert_eq!(
-            IdentifierUint::<1>::from(inner),
-            IdentifierUint::<1>::from_slice(&bytes).unwrap()
-        );
+        assert_eq!(IdentifierUint::<1>::from(inner), identifier);
     }
 
     #[test]
     fn crypto_bigint_identifier_reference_access_and_arithmetic_work() {
         let mut identifier = IdentifierUint::<1>::one();
         assert_eq!(*identifier.as_ref(), Uint::<1>::ONE);
-        *identifier.as_mut() = Uint::<1>::from_be_slice(&[0, 0, 0, 0, 0, 0, 0, 2]);
-        assert_eq!(
-            *identifier,
-            Uint::<1>::from_be_slice(&[0, 0, 0, 0, 0, 0, 0, 2])
-        );
+        *identifier.as_mut() = Uint::<1>::from_u64(2);
+        assert_eq!(*identifier, Uint::<1>::from_u64(2));
 
         identifier.inc(&IdentifierUint::<1>::one());
-        assert_eq!(
-            *identifier,
-            Uint::<1>::from_be_slice(&[0, 0, 0, 0, 0, 0, 0, 3])
-        );
+        assert_eq!(*identifier, Uint::<1>::from_u64(3));
         assert_eq!(
             IdentifierUint::<1>::one().invert(),
             Ok(IdentifierUint::<1>::one())

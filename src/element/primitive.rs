@@ -1,11 +1,6 @@
-use core::{
-    fmt::{self, Display, Formatter},
-    ops::{Deref, DerefMut},
-};
+use core::fmt::{self, Display, Formatter};
 use ctutils::Choice;
 use rand_core::CryptoRng;
-#[cfg(feature = "zeroize")]
-use zeroize::*;
 
 use super::*;
 use crate::*;
@@ -64,53 +59,25 @@ pub type IdentifierIsize = IdentifierPrimitive<isize, ISIZE_BYTES>;
 pub type ValueIsize = IdentifierIsize;
 
 /// A share identifier represented as a primitive integer.
+///
+/// With `serde`, it encodes as the plain integer in every format.
 #[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 #[repr(transparent)]
 pub struct IdentifierPrimitive<P: Primitive<BYTES>, const BYTES: usize>(pub P);
 
+impl_newtype_access!(impl[P: Primitive<BYTES>, const BYTES: usize] IdentifierPrimitive<P, BYTES> => P);
+
 impl<P: Primitive<BYTES>, const BYTES: usize> Display for IdentifierPrimitive<P, BYTES> {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        for b in &self.0.to_fixed_array() {
-            write!(f, "{:02x}", b)?;
-        }
-        Ok(())
-    }
-}
-
-impl<P: Primitive<BYTES>, const BYTES: usize> Deref for IdentifierPrimitive<P, BYTES> {
-    type Target = P;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<P: Primitive<BYTES>, const BYTES: usize> DerefMut for IdentifierPrimitive<P, BYTES> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<P: Primitive<BYTES>, const BYTES: usize> AsRef<P> for IdentifierPrimitive<P, BYTES> {
-    fn as_ref(&self) -> &P {
-        &self.0
-    }
-}
-
-impl<P: Primitive<BYTES>, const BYTES: usize> AsMut<P> for IdentifierPrimitive<P, BYTES> {
-    fn as_mut(&mut self) -> &mut P {
-        &mut self.0
-    }
-}
-
-impl<P: Primitive<BYTES>, const BYTES: usize> From<P> for IdentifierPrimitive<P, BYTES> {
-    fn from(value: P) -> Self {
-        Self(value)
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        fmt_hex(&self.0.to_be_bytes(), f)
     }
 }
 
 #[cfg(feature = "zeroize")]
-impl<P: Primitive<BYTES>, const BYTES: usize> DefaultIsZeroes for IdentifierPrimitive<P, BYTES> {}
+impl<P: Primitive<BYTES>, const BYTES: usize> zeroize::DefaultIsZeroes
+    for IdentifierPrimitive<P, BYTES>
+{
+}
 
 impl<P: Primitive<BYTES>, const BYTES: usize> ShareElement for IdentifierPrimitive<P, BYTES> {
     type Serialization = [u8; BYTES];
@@ -118,8 +85,8 @@ impl<P: Primitive<BYTES>, const BYTES: usize> ShareElement for IdentifierPrimiti
 
     fn random(mut rng: impl CryptoRng) -> Self {
         let mut repr = [0u8; BYTES];
-        rng.fill_bytes(repr.as_mut());
-        Self(P::from_fixed_array(&repr))
+        rng.fill_bytes(&mut repr);
+        Self(P::from_be_bytes(&repr))
     }
 
     fn zero() -> Self {
@@ -131,20 +98,20 @@ impl<P: Primitive<BYTES>, const BYTES: usize> ShareElement for IdentifierPrimiti
     }
 
     fn is_zero(&self) -> Choice {
-        Choice::from(if self.0.is_zero() { 1 } else { 0 })
+        Choice::from(self.0.is_zero() as u8)
     }
 
     fn serialize(&self) -> Self::Serialization {
-        self.0.to_fixed_array()
+        self.0.to_be_bytes()
     }
 
     fn deserialize(serialized: &Self::Serialization) -> VsssResult<Self> {
-        Self::from_slice(&serialized[..])
+        Ok(Self(P::from_be_bytes(serialized)))
     }
 
     fn from_slice(slice: &[u8]) -> VsssResult<Self> {
         let repr: [u8; BYTES] = slice.try_into().map_err(|_| Error::InvalidShareElement)?;
-        Ok(Self(P::from_fixed_array(&repr)))
+        Ok(Self(P::from_be_bytes(&repr)))
     }
 
     #[cfg(any(feature = "alloc", feature = "std"))]
@@ -174,101 +141,20 @@ impl<P: Primitive<BYTES>, const BYTES: usize> IdentifierPrimitive<P, BYTES> {
 }
 
 #[cfg(feature = "serde")]
-macro_rules! impl_serde {
-    ($($identifier:ident => $primitive:ty),+$(,)*) => {
-        $(
-            impl serde::Serialize for $identifier {
-                fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                    self.0.serialize(s)
-                }
-            }
-
-            impl<'de> serde::Deserialize<'de> for $identifier {
-                fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                    <$primitive>::deserialize(d).map(IdentifierPrimitive)
-                }
-            }
-        )+
-    };
+impl<P: Primitive<BYTES> + serde::Serialize, const BYTES: usize> serde::Serialize
+    for IdentifierPrimitive<P, BYTES>
+{
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
 }
 
 #[cfg(feature = "serde")]
-impl_serde!(
-    IdentifierU8 => u8,
-    IdentifierU16 => u16,
-    IdentifierU32 => u32,
-    IdentifierU64 => u64,
-    IdentifierI8 => i8,
-    IdentifierI16 => i16,
-    IdentifierI32 => i32,
-    IdentifierI64 => i64,
-);
-
-#[cfg(all(feature = "serde", target_pointer_width = "64"))]
-impl_serde!(
-    IdentifierU128 => u128,
-    IdentifierI128 => i128,
-);
-#[cfg(all(feature = "serde", target_pointer_width = "32"))]
-pub use serde_32::*;
-
-#[cfg(all(feature = "serde", target_pointer_width = "64"))]
-mod serde_64 {
-    use super::*;
-    use serde::*;
-
-    impl Serialize for IdentifierUsize {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            (self.0 as u64).serialize(s)
-        }
-    }
-
-    impl<'de> Deserialize<'de> for IdentifierUsize {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            <u64>::deserialize(d).map(|x| IdentifierPrimitive(x as usize))
-        }
-    }
-
-    impl Serialize for IdentifierIsize {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            (self.0 as i64).serialize(s)
-        }
-    }
-
-    impl<'de> Deserialize<'de> for IdentifierIsize {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            <i64>::deserialize(d).map(|x| IdentifierPrimitive(x as isize))
-        }
-    }
-}
-
-#[cfg(all(feature = "serde", target_pointer_width = "32"))]
-mod serde_32 {
-    use super::*;
-    use serde::*;
-
-    impl Serialize for IdentifierUsize {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            (self.0 as u32).serialize(s)
-        }
-    }
-
-    impl<'de> Deserialize<'de> for IdentifierUsize {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            <u32>::deserialize(d).map(|x| IdentifierPrimitive(x as usize))
-        }
-    }
-
-    impl Serialize for IdentifierIsize {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            (self.0 as i32).serialize(s)
-        }
-    }
-
-    impl<'de> Deserialize<'de> for IdentifierIsize {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            <i32>::deserialize(d).map(|x| IdentifierPrimitive(x as isize))
-        }
+impl<'de, P: Primitive<BYTES> + serde::Deserialize<'de>, const BYTES: usize> serde::Deserialize<'de>
+    for IdentifierPrimitive<P, BYTES>
+{
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        P::deserialize(d).map(Self)
     }
 }
 
@@ -280,25 +166,19 @@ mod tests {
     };
     #[cfg(target_pointer_width = "64")]
     use super::{IdentifierI128, IdentifierU128};
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{Error, ShareElement, ShareIdentifier};
-    use std::{string::ToString, vec};
+    use std::string::ToString;
 
     #[test]
     fn primitive_identifier_share_element_methods_round_trip() {
         let identifier = IdentifierU16::from(0x1234);
-        let serialized = identifier.serialize();
-
+        assert_share_identifier_round_trip(&identifier, &[0x12, 0x34]);
         assert_eq!(identifier.to_string(), "1234");
-        assert_eq!(serialized, [0x12, 0x34]);
-        assert_eq!(IdentifierU16::deserialize(&serialized), Ok(identifier));
-        assert_eq!(IdentifierU16::from_slice(&serialized), Ok(identifier));
-        assert_eq!(identifier.to_vec(), vec![0x12, 0x34]);
         assert_eq!(
             IdentifierU16::from_slice(&[0x12]),
             Err(Error::InvalidShareElement)
         );
-        assert_eq!(IdentifierU16::zero().is_zero().to_u8(), 1);
-        assert_eq!(IdentifierU16::one().is_zero().to_u8(), 0);
         assert_eq!(IdentifierU16::ZERO, IdentifierU16::zero());
         assert_eq!(IdentifierU16::ONE, IdentifierU16::one());
     }
@@ -324,6 +204,7 @@ mod tests {
     fn signed_primitive_identifiers_use_big_endian_display_and_saturating_increment() {
         let mut identifier = IdentifierI16::from(i16::MIN + 1);
         assert_eq!(IdentifierI16::from(-2).to_string(), "fffe");
+        assert_eq!(IdentifierI16::from(-2).serialize(), [0xff, 0xfe]);
         identifier.inc(&IdentifierI16::from(-10));
         assert_eq!(*identifier, i16::MIN);
     }
@@ -331,9 +212,33 @@ mod tests {
     #[test]
     fn one_byte_identifiers_round_trip() {
         let identifier = IdentifierU8::from(0xab);
+        assert_share_identifier_round_trip(&identifier, &[0xab]);
         assert_eq!(identifier.to_string(), "ab");
-        assert_eq!(identifier.serialize(), [0xab]);
-        assert_eq!(IdentifierU8::from_slice(&[0xab]), Ok(identifier));
+    }
+
+    #[test]
+    fn pointer_sized_identifiers_use_native_width_big_endian_bytes() {
+        let unsigned = IdentifierUsize::from(0x0102);
+        let mut expected = std::vec![0u8; size_of::<usize>()];
+        let len = expected.len();
+        expected[len - 2] = 0x01;
+        expected[len - 1] = 0x02;
+        assert_share_identifier_round_trip(&unsigned, &expected);
+        assert_share_identifier_round_trip(
+            &IdentifierIsize::from(-1),
+            &std::vec![0xff; size_of::<isize>()],
+        );
+    }
+
+    #[test]
+    fn from_slice_rejects_every_wrong_length() {
+        for len in [0usize, 1, 3, 4, 8] {
+            let bytes = std::vec![0u8; len];
+            assert_eq!(
+                IdentifierU16::from_slice(&bytes),
+                Err(Error::InvalidShareElement)
+            );
+        }
     }
 
     #[cfg(feature = "serde")]
@@ -363,14 +268,24 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "serde")]
     #[test]
-    fn from_slice_rejects_every_wrong_length() {
-        for len in [0usize, 1, 3, 4, 8] {
-            let bytes = std::vec![0u8; len];
-            assert_eq!(
-                IdentifierU16::from_slice(&bytes),
-                Err(Error::InvalidShareElement)
-            );
-        }
+    fn primitive_identifier_serde_encodes_as_the_plain_integer() {
+        assert_eq!(
+            serde_json::to_string(&IdentifierU16::from(0x1234)).unwrap(),
+            "4660"
+        );
+        assert_eq!(
+            serde_json::to_string(&IdentifierI8::from(-2)).unwrap(),
+            "-2"
+        );
+        assert_eq!(
+            serde_json::to_string(&IdentifierUsize::from(7)).unwrap(),
+            serde_json::to_string(&7u64).unwrap()
+        );
+        assert_eq!(
+            postcard::to_stdvec(&IdentifierU16::from(0x1234)).unwrap(),
+            postcard::to_stdvec(&0x1234u16).unwrap()
+        );
     }
 }

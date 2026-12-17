@@ -22,9 +22,6 @@ pub enum Error {
     /// Duplicate identifier when combining
     #[error("Duplicate share detected")]
     SharingDuplicateIdentifier,
-    /// The maximum number of shares to be made when splitting
-    #[error("The maximum number of shares to be made when splitting was reached")]
-    SharingMaxRequest,
     /// An invalid share was supplied for verification or combination
     #[error("An invalid share was supplied for verification or combine")]
     InvalidShare,
@@ -34,12 +31,6 @@ pub enum Error {
     /// An invalid secret was supplied for splitting
     #[error("An invalid secret was supplied for split")]
     InvalidSecret,
-    /// A share cannot be converted to a group or field element
-    #[error("A share cannot be converted to a group or field element")]
-    InvalidShareConversion,
-    /// A specific function is not implemented
-    #[error("Not implemented")]
-    NotImplemented,
     /// Invalid share element
     #[error("Invalid share element")]
     InvalidShareElement,
@@ -83,10 +74,6 @@ mod tests {
                 "Duplicate share detected",
             ),
             (
-                Error::SharingMaxRequest,
-                "The maximum number of shares to be made when splitting was reached",
-            ),
-            (
                 Error::InvalidShare,
                 "An invalid share was supplied for verification or combine",
             ),
@@ -98,11 +85,6 @@ mod tests {
                 Error::InvalidSecret,
                 "An invalid secret was supplied for split",
             ),
-            (
-                Error::InvalidShareConversion,
-                "A share cannot be converted to a group or field element",
-            ),
-            (Error::NotImplemented, "Not implemented"),
             (Error::InvalidShareElement, "Invalid share element"),
             (
                 Error::NotEnoughShareIdentifiers,

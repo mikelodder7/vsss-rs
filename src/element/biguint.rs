@@ -2,10 +2,7 @@ use super::*;
 use crate::*;
 #[cfg(all(feature = "alloc", not(feature = "std")))]
 use alloc::{boxed::Box, vec::Vec};
-use core::{
-    fmt::{self, Display, Formatter},
-    ops::{Deref, DerefMut},
-};
+use core::fmt::{self, Display, Formatter};
 use ctutils::Choice;
 use num_bigint::BigUint;
 use num_traits::{CheckedDiv, One, Zero};
@@ -53,43 +50,8 @@ impl Display for IdentifierBigUint {
     }
 }
 
-impl Deref for IdentifierBigUint {
-    type Target = BigUint;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl DerefMut for IdentifierBigUint {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl AsRef<BigUint> for IdentifierBigUint {
-    fn as_ref(&self) -> &BigUint {
-        &self.0
-    }
-}
-
-impl AsMut<BigUint> for IdentifierBigUint {
-    fn as_mut(&mut self) -> &mut BigUint {
-        &mut self.0
-    }
-}
-
-impl From<BigUint> for IdentifierBigUint {
-    fn from(value: BigUint) -> Self {
-        Self(value)
-    }
-}
-
-impl From<IdentifierBigUint> for BigUint {
-    fn from(value: IdentifierBigUint) -> Self {
-        value.0
-    }
-}
+impl_newtype_access!(impl[] IdentifierBigUint => BigUint);
+impl_newtype_into!(impl[] IdentifierBigUint => BigUint);
 
 impl From<Vec<u8>> for IdentifierBigUint {
     fn from(value: Vec<u8>) -> Self {
@@ -146,7 +108,7 @@ impl ShareElement for IdentifierBigUint {
     }
 
     fn is_zero(&self) -> Choice {
-        Choice::from(if self.0.is_zero() { 1 } else { 0 })
+        Choice::from(self.0.is_zero() as u8)
     }
 
     fn serialize(&self) -> Self::Serialization {
@@ -183,6 +145,7 @@ impl ShareIdentifier for IdentifierBigUint {
 #[cfg(test)]
 mod tests {
     use super::IdentifierBigUint;
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{Error, ShareElement, ShareIdentifier};
     use num_bigint::BigUint;
     use num_traits::{One, Zero};
@@ -205,12 +168,7 @@ mod tests {
         );
         assert_eq!(Vec::<u8>::from(from_vec.clone()), bytes);
         assert_eq!(Vec::<u8>::from(&from_vec), bytes);
-        assert_eq!(from_vec.serialize(), bytes);
-        assert_eq!(IdentifierBigUint::deserialize(&bytes), Ok(from_vec.clone()));
-        assert_eq!(IdentifierBigUint::from_slice(&bytes), Ok(from_vec.clone()));
-        assert_eq!(from_vec.to_vec(), bytes);
-        assert_eq!(IdentifierBigUint::zero().is_zero().to_u8(), 1);
-        assert_eq!(IdentifierBigUint::one().is_zero().to_u8(), 0);
+        assert_share_identifier_round_trip(&from_vec, &bytes);
 
         let inner: BigUint = from_vec.clone().into();
         assert_eq!(inner, BigUint::from_bytes_be(&bytes));

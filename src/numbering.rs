@@ -1,8 +1,6 @@
 use core::fmt::Display;
-#[cfg(feature = "random-participant-ids")]
-use core::marker::PhantomData;
 use core::{
-    fmt::{self, Debug, Formatter},
+    fmt::{self, Formatter},
     num::NonZeroUsize,
 };
 #[cfg(feature = "random-participant-ids")]
@@ -15,7 +13,7 @@ use shake::Shake256;
 use crate::{Error, ShareIdentifier, VsssResult};
 
 /// The types of participant number generators.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub enum ParticipantIdGenerator<'a, I: ShareIdentifier> {
     /// Generate `count` participant numbers sequentially, beginning at `start` and
     /// incrementing by `increment`.
@@ -41,12 +39,6 @@ pub enum ParticipantIdGenerator<'a, I: ShareIdentifier> {
         list: &'a [I],
     },
 }
-
-impl<'a, I: ShareIdentifier + Copy> Copy for ParticipantIdGenerator<'a, I> {}
-
-/// Backward-compatible alias for [`ParticipantIdGenerator`].
-#[deprecated(note = "renamed to ParticipantIdGenerator")]
-pub type ParticipantIdGeneratorType<'a, I> = ParticipantIdGenerator<'a, I>;
 
 impl<I: ShareIdentifier + Display> Display for ParticipantIdGenerator<'_, I> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -89,13 +81,6 @@ impl<I: ShareIdentifier> Default for ParticipantIdGenerator<'_, I> {
     }
 }
 
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl<'a, I: ShareIdentifier> From<&'a crate::Vec<I>> for ParticipantIdGenerator<'a, I> {
-    fn from(list: &'a crate::Vec<I>) -> Self {
-        Self::List { list }
-    }
-}
-
 impl<'a, I: ShareIdentifier> From<&'a [I]> for ParticipantIdGenerator<'a, I> {
     fn from(list: &'a [I]) -> Self {
         Self::List { list }
@@ -126,58 +111,39 @@ impl<'a, I: ShareIdentifier> ParticipantIdGenerator<'a, I> {
         Self::List { list }
     }
 
-    pub(crate) fn try_into_generator(&self) -> VsssResult<ParticipantIdGeneratorState<'a, I>> {
-        match self {
-            Self::Sequential {
-                start,
-                increment,
-                count,
-            } => {
-                if *count == 0 {
-                    return Err(Error::InvalidGenerator(
-                        "The count must be greater than zero",
-                    ));
-                }
-                Ok(ParticipantIdGeneratorState::Sequential(
-                    SequentialParticipantNumberGenerator {
-                        start: start.clone(),
-                        increment: increment.clone(),
-                        index: 0,
-                        count: *count,
-                    },
-                ))
-            }
+    /// The identifiers this generator describes, or
+    /// [`Error::InvalidGenerator`] when a counted variant was built with a
+    /// zero `count`.
+    pub(crate) fn try_iter(&self) -> VsssResult<ParticipantIdIter<'_, I>> {
+        let counted_empty = match self {
+            Self::Sequential { count, .. } => *count == 0,
             #[cfg(feature = "random-participant-ids")]
-            Self::Random { seed, count } => {
-                if *count == 0 {
-                    return Err(Error::InvalidGenerator(
-                        "The count must be greater than zero",
-                    ));
-                }
-                Ok(ParticipantIdGeneratorState::Random(
-                    RandomParticipantNumberGenerator {
-                        dst: *seed,
-                        index: 0,
-                        count: *count,
-                        _markers: PhantomData,
-                    },
-                ))
-            }
-            Self::List { list } => Ok(ParticipantIdGeneratorState::List(
-                ListParticipantNumberGenerator { list, index: 0 },
-            )),
+            Self::Random { count, .. } => *count == 0,
+            Self::List { .. } => false,
+        };
+        if counted_empty {
+            return Err(Error::InvalidGenerator(
+                "The count must be greater than zero",
+            ));
         }
+        let next = match self {
+            Self::Sequential { start, .. } => start.clone(),
+            _ => I::default(),
+        };
+        Ok(ParticipantIdIter {
+            generator: self,
+            index: 0,
+            next,
+        })
     }
 }
 
 /// A collection of participant number generators
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct ParticipantIdGeneratorCollection<'a, 'b, I: ShareIdentifier> {
     /// The collection of participant ID generators
     pub generators: &'a [ParticipantIdGenerator<'b, I>],
 }
-
-impl<'a, 'b, I: ShareIdentifier + Copy> Copy for ParticipantIdGeneratorCollection<'a, 'b, I> {}
 
 impl<'a, 'b, I: ShareIdentifier> From<&'a [ParticipantIdGenerator<'b, I>]>
     for ParticipantIdGeneratorCollection<'a, 'b, I>
@@ -195,155 +161,72 @@ impl<'a, 'b, I: ShareIdentifier, const L: usize> From<&'a [ParticipantIdGenerato
     }
 }
 
-#[cfg(any(feature = "alloc", feature = "std"))]
-impl<'a, 'b, I: ShareIdentifier> From<&'a crate::Vec<ParticipantIdGenerator<'b, I>>>
-    for ParticipantIdGeneratorCollection<'a, 'b, I>
-{
-    fn from(generators: &'a crate::Vec<ParticipantIdGenerator<'b, I>>) -> Self {
-        Self {
-            generators: generators.as_slice(),
-        }
-    }
-}
-
-impl<'a, 'b, I: ShareIdentifier> ParticipantIdGeneratorCollection<'a, 'b, I> {
-    /// Returns an iterator that generates participant identifiers.
+impl<I: ShareIdentifier> ParticipantIdGeneratorCollection<'_, '_, I> {
+    /// Returns an iterator that generates participant identifiers, drawing
+    /// from each generator in turn.
     ///
-    /// The iterator will halt if an internal error occurs or an identifier
-    /// is generated that is the zero element.
+    /// A zero identifier ends the generator that produced it and iteration
+    /// moves on to the next one. A generator that cannot be built (a counted
+    /// variant with `count == 0`) ends iteration for good: the iterator is
+    /// fused, so every later call also yields `None`.
     pub fn iter(&self) -> impl Iterator<Item = I> + '_ {
-        let mut participant_id_iter = self.generators.iter().map(|g| g.try_into_generator());
-        let mut current: Option<ParticipantIdGeneratorState<'a, I>> = None;
-        core::iter::from_fn(move || {
-            loop {
-                if let Some(ref mut generator) = current {
-                    match generator.next() {
-                        Some(id) => {
-                            if id.is_zero().into() {
-                                current = None; // Move to next generator
-                                continue;
-                            }
-                            return Some(id);
-                        }
-                        None => {
-                            current = None; // Current generator exhausted, move to next
-                        }
-                    }
-                }
+        self.generators
+            .iter()
+            .map_while(|generator| generator.try_iter().ok())
+            .flat_map(|ids| ids.take_while(|id| !bool::from(id.is_zero())))
+            .fuse()
+    }
+}
 
-                // If we're here, we need a new generator
-                match participant_id_iter.next() {
-                    Some(Ok(new_generator)) => {
-                        current = Some(new_generator);
-                        // Continue to next iteration to start using this generator
-                    }
-                    Some(Err(_)) => return None, // Errored generator
-                    None => return None,         // All generators exhausted
+/// The identifiers of one [`ParticipantIdGenerator`], in order.
+pub(crate) struct ParticipantIdIter<'a, I: ShareIdentifier> {
+    generator: &'a ParticipantIdGenerator<'a, I>,
+    /// How many identifiers have been produced so far.
+    index: usize,
+    /// The next sequential identifier; unused by the other variants.
+    next: I,
+}
+
+impl<I: ShareIdentifier> Iterator for ParticipantIdIter<'_, I> {
+    type Item = I;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let id = match self.generator {
+            ParticipantIdGenerator::Sequential {
+                increment, count, ..
+            } => {
+                if self.index >= *count {
+                    return None;
                 }
+                let value = self.next.clone();
+                self.next.inc(increment);
+                value
             }
-        })
-    }
-}
-
-pub(crate) enum ParticipantIdGeneratorState<'a, I: ShareIdentifier> {
-    Sequential(SequentialParticipantNumberGenerator<I>),
-    #[cfg(feature = "random-participant-ids")]
-    Random(RandomParticipantNumberGenerator<I>),
-    List(ListParticipantNumberGenerator<'a, I>),
-}
-
-impl<'a, I: ShareIdentifier> Iterator for ParticipantIdGeneratorState<'a, I> {
-    type Item = I;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Sequential(iter) => iter.next(),
             #[cfg(feature = "random-participant-ids")]
-            Self::Random(iter) => iter.next(),
-            Self::List(iter) => iter.next(),
-        }
-    }
-}
-
-#[derive(Debug)]
-/// A generator that can create any number of secret shares
-pub(crate) struct SequentialParticipantNumberGenerator<I: ShareIdentifier> {
-    start: I,
-    increment: I,
-    index: usize,
-    count: usize,
-}
-
-impl<I: ShareIdentifier> Iterator for SequentialParticipantNumberGenerator<I> {
-    type Item = I;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.count {
-            return None;
-        }
-        let value = self.start.clone();
-        self.start.inc(&self.increment);
+            ParticipantIdGenerator::Random { seed, count } => {
+                if self.index >= *count {
+                    return None;
+                }
+                I::random(xof_rng(seed, self.index + 1, *count))
+            }
+            ParticipantIdGenerator::List { list } => list.get(self.index)?.clone(),
+        };
         self.index += 1;
-        Some(value)
+        Some(id)
     }
 }
 
-/// A generator that creates random participant identifiers
+/// A SHAKE-256 stream keyed by the seed, the 1-based position, and the total
+/// count, so every identifier of a random generator is derived independently.
 #[cfg(feature = "random-participant-ids")]
-#[derive(Debug)]
-pub(crate) struct RandomParticipantNumberGenerator<I: ShareIdentifier> {
-    /// Domain separation tag
-    dst: [u8; 32],
-    index: usize,
-    count: usize,
-    _markers: PhantomData<I>,
+fn xof_rng(seed: &[u8; 32], index: usize, count: usize) -> XofRng {
+    let mut hasher = Shake256::default();
+    hasher.update(seed);
+    hasher.update(&index.to_be_bytes());
+    hasher.update(&count.to_be_bytes());
+    XofRng(hasher.finalize_xof())
 }
 
-#[cfg(feature = "random-participant-ids")]
-impl<I: ShareIdentifier> Iterator for RandomParticipantNumberGenerator<I> {
-    type Item = I;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.count {
-            return None;
-        }
-        self.index += 1;
-        Some(I::random(self.get_rng(self.index)))
-    }
-}
-
-#[cfg(feature = "random-participant-ids")]
-impl<I: ShareIdentifier> RandomParticipantNumberGenerator<I> {
-    fn get_rng(&self, index: usize) -> XofRng {
-        let mut hasher = Shake256::default();
-        hasher.update(&self.dst);
-        hasher.update(&index.to_be_bytes());
-        hasher.update(&self.count.to_be_bytes());
-        XofRng(hasher.finalize_xof())
-    }
-}
-
-/// A generator that creates participant identifiers from a known list
-#[derive(Debug)]
-pub(crate) struct ListParticipantNumberGenerator<'a, I: ShareIdentifier> {
-    list: &'a [I],
-    index: usize,
-}
-
-impl<'a, I: ShareIdentifier> Iterator for ListParticipantNumberGenerator<'a, I> {
-    type Item = I;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.list.len() {
-            return None;
-        }
-        let index = self.index;
-        self.index += 1;
-        Some(self.list[index].clone())
-    }
-}
-
-#[derive(Clone)]
 #[repr(transparent)]
 #[cfg(feature = "random-participant-ids")]
 struct XofRng(<Shake256 as ExtendableOutput>::Reader);
@@ -373,13 +256,6 @@ impl TryRng for XofRng {
 #[cfg(feature = "random-participant-ids")]
 impl TryCryptoRng for XofRng {}
 
-#[cfg(feature = "random-participant-ids")]
-impl Debug for XofRng {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "XofRng")
-    }
-}
-
 #[cfg(all(test, any(feature = "alloc", feature = "std")))]
 mod tests {
     use super::*;
@@ -389,215 +265,118 @@ mod tests {
     use rand_core::{Rng, SeedableRng};
     use std::string::ToString;
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
+    type Id = IdentifierPrimeField<Scalar>;
+
+    fn id(n: u64) -> Id {
+        Id::from(Scalar::from(n))
+    }
+
+    fn ids(ns: impl IntoIterator<Item = u64>) -> Vec<Id> {
+        ns.into_iter().map(id).collect()
+    }
+
+    fn id_from_hex(hex: &str) -> Id {
+        let mut repr = FieldBytes::default();
+        repr.copy_from_slice(&hex::decode(hex).unwrap());
+        Id::from(Scalar::from_repr(repr).unwrap())
+    }
+
+    /// The identifiers `ParticipantIdGenerator::random` derives from the
+    /// seed `random_seed()` with `count = 5`.
+    const RANDOM_IDS: [&str; 5] = [
+        "134de46908fd0867a9c14ed96e90cd34be47e2b052ca266499687adae4cfe445",
+        "5b182d31afa277bcfb5d6316c31e231004d29f2c99e4dec0c384d7a46439c8ca",
+        "cb15c36dfe7b15c253e3f9fde1fd9ccfbd75839ff6dccca49700cb831dc5802e",
+        "bb3a92d716f6a8d94d82295fd120b23d42ec8543a405ecd82e519ab0fe4ef965",
+        "a0fff4c9e992f0d1acc8bc90fe6ae31dee280a0175a028a6333dde56de2121ec",
+    ];
+
+    fn random_seed() -> [u8; 32] {
+        let mut rng = rand_chacha::ChaCha8Rng::from_seed([1u8; 32]);
+        let mut seed = [0u8; 32];
+        rng.fill_bytes(&mut seed);
+        seed
+    }
+
+    fn five() -> NonZeroUsize {
+        NonZeroUsize::new(5).unwrap()
+    }
+
     #[test]
     fn test_sequential_participant_number_generator() {
-        let generator = SequentialParticipantNumberGenerator::<IdentifierPrimeField<Scalar>> {
-            start: IdentifierPrimeField::<Scalar>::ONE,
-            increment: IdentifierPrimeField::<Scalar>::ONE,
-            index: 0,
-            count: 5,
-        };
-        let list: Vec<_> = generator.collect();
-        assert_eq!(list.len(), 5);
-        assert_eq!(list[0], IdentifierPrimeField::from(Scalar::from(1u64)));
-        assert_eq!(list[1], IdentifierPrimeField::from(Scalar::from(2u64)));
-        assert_eq!(list[2], IdentifierPrimeField::from(Scalar::from(3u64)));
-        assert_eq!(list[3], IdentifierPrimeField::from(Scalar::from(4u64)));
-        assert_eq!(list[4], IdentifierPrimeField::from(Scalar::from(5u64)));
+        let generator = ParticipantIdGenerator::sequential(Some(Id::ONE), Some(Id::ONE), five());
+        let list: Vec<_> = generator.try_iter().unwrap().collect();
+        assert_eq!(list, ids(1..=5));
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     #[test]
     fn test_random_participant_number_generator() {
-        let mut rng = rand_chacha::ChaCha8Rng::from_seed([1u8; 32]);
-        let mut dst = [0u8; 32];
-        rng.fill_bytes(&mut dst);
-        let generator = RandomParticipantNumberGenerator::<IdentifierPrimeField<Scalar>> {
-            dst,
-            index: 0,
-            count: 5,
-            _markers: PhantomData,
-        };
-        let list: Vec<_> = generator.collect();
-        assert_eq!(list.len(), 5);
-        let mut repr = FieldBytes::default();
-        for (i, s) in [
-            "134de46908fd0867a9c14ed96e90cd34be47e2b052ca266499687adae4cfe445",
-            "5b182d31afa277bcfb5d6316c31e231004d29f2c99e4dec0c384d7a46439c8ca",
-            "cb15c36dfe7b15c253e3f9fde1fd9ccfbd75839ff6dccca49700cb831dc5802e",
-            "bb3a92d716f6a8d94d82295fd120b23d42ec8543a405ecd82e519ab0fe4ef965",
-            "a0fff4c9e992f0d1acc8bc90fe6ae31dee280a0175a028a6333dde56de2121ec",
-        ]
-        .iter()
-        .enumerate()
-        {
-            repr.copy_from_slice(&hex::decode(s).unwrap());
-            assert_eq!(
-                list[i],
-                IdentifierPrimeField::from(Scalar::from_repr(repr).unwrap())
-            );
-        }
+        let generator = ParticipantIdGenerator::<Id>::random(random_seed(), five());
+        let list: Vec<_> = generator.try_iter().unwrap().collect();
+        let expected: Vec<_> = RANDOM_IDS.iter().map(|hex| id_from_hex(hex)).collect();
+        assert_eq!(list, expected);
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     #[test]
     fn test_list_participant_number_generator() {
-        let list = [
-            IdentifierPrimeField::from(Scalar::from(10u64)),
-            IdentifierPrimeField::from(Scalar::from(20u64)),
-            IdentifierPrimeField::from(Scalar::from(30u64)),
-            IdentifierPrimeField::from(Scalar::from(40u64)),
-            IdentifierPrimeField::from(Scalar::from(50u64)),
-        ];
-        let generator = ListParticipantNumberGenerator {
-            list: &list,
-            index: 0,
-        };
-        let list: Vec<_> = generator.collect();
-        assert_eq!(list.len(), 5);
-        assert_eq!(list[0], IdentifierPrimeField::from(Scalar::from(10u64)));
-        assert_eq!(list[1], IdentifierPrimeField::from(Scalar::from(20u64)));
-        assert_eq!(list[2], IdentifierPrimeField::from(Scalar::from(30u64)));
-        assert_eq!(list[3], IdentifierPrimeField::from(Scalar::from(40u64)));
-        assert_eq!(list[4], IdentifierPrimeField::from(Scalar::from(50u64)));
+        let list = ids([10, 20, 30, 40, 50]);
+        let generator = ParticipantIdGenerator::list(&list);
+        let produced: Vec<_> = generator.try_iter().unwrap().collect();
+        assert_eq!(produced, list);
     }
 
     #[test]
     fn test_list_and_sequential_number_generator() {
-        let list = [
-            IdentifierPrimeField::from(Scalar::from(10u64)),
-            IdentifierPrimeField::from(Scalar::from(20u64)),
-            IdentifierPrimeField::from(Scalar::from(30u64)),
-            IdentifierPrimeField::from(Scalar::from(40u64)),
-            IdentifierPrimeField::from(Scalar::from(50u64)),
-        ];
+        let list = ids([10, 20, 30, 40, 50]);
         let set = [
             ParticipantIdGenerator::list(&list),
-            ParticipantIdGenerator::sequential(
-                Some(IdentifierPrimeField::from(Scalar::from(51u64))),
-                Some(IdentifierPrimeField::<Scalar>::ONE),
-                NonZeroUsize::new(5).unwrap(),
-            ),
+            ParticipantIdGenerator::sequential(Some(id(51)), Some(Id::ONE), five()),
         ];
         let collection = ParticipantIdGeneratorCollection::from(&set[..]);
 
-        let expected = [
-            IdentifierPrimeField::from(Scalar::from(10u64)),
-            IdentifierPrimeField::from(Scalar::from(20u64)),
-            IdentifierPrimeField::from(Scalar::from(30u64)),
-            IdentifierPrimeField::from(Scalar::from(40u64)),
-            IdentifierPrimeField::from(Scalar::from(50u64)),
-            IdentifierPrimeField::from(Scalar::from(51u64)),
-            IdentifierPrimeField::from(Scalar::from(52u64)),
-            IdentifierPrimeField::from(Scalar::from(53u64)),
-            IdentifierPrimeField::from(Scalar::from(54u64)),
-            IdentifierPrimeField::from(Scalar::from(55u64)),
-        ];
-        let mut last_i = 0;
-        for (i, id) in collection.iter().enumerate() {
-            assert_eq!(id, expected[i]);
-            last_i = i;
-        }
-        assert_eq!(last_i, expected.len() - 1);
+        let expected = ids([10, 20, 30, 40, 50, 51, 52, 53, 54, 55]);
+        assert!(collection.iter().eq(expected));
     }
 
     #[test]
     fn test_list_and_random_number_generator() {
-        let list = [
-            IdentifierPrimeField::from(Scalar::from(10u64)),
-            IdentifierPrimeField::from(Scalar::from(20u64)),
-            IdentifierPrimeField::from(Scalar::from(30u64)),
-            IdentifierPrimeField::from(Scalar::from(40u64)),
-            IdentifierPrimeField::from(Scalar::from(50u64)),
-        ];
-        let mut rng = rand_chacha::ChaCha8Rng::from_seed([1u8; 32]);
-        let mut dst = [0u8; 32];
-        rng.fill_bytes(&mut dst);
+        let list = ids([10, 20, 30, 40, 50]);
         let set = [
             ParticipantIdGenerator::list(&list),
-            ParticipantIdGenerator::random(dst, NonZeroUsize::new(5).unwrap()),
+            ParticipantIdGenerator::random(random_seed(), five()),
         ];
         let collection = ParticipantIdGeneratorCollection::from(&set);
-        let expected = [
-            IdentifierPrimeField::from(Scalar::from(10u64)),
-            IdentifierPrimeField::from(Scalar::from(20u64)),
-            IdentifierPrimeField::from(Scalar::from(30u64)),
-            IdentifierPrimeField::from(Scalar::from(40u64)),
-            IdentifierPrimeField::from(Scalar::from(50u64)),
-            hex::decode("134de46908fd0867a9c14ed96e90cd34be47e2b052ca266499687adae4cfe445")
-                .map(|b| {
-                    IdentifierPrimeField::from(
-                        Scalar::from_repr(FieldBytes::try_from(&*b).unwrap()).unwrap(),
-                    )
-                })
-                .unwrap(),
-            hex::decode("5b182d31afa277bcfb5d6316c31e231004d29f2c99e4dec0c384d7a46439c8ca")
-                .map(|b| {
-                    IdentifierPrimeField::from(
-                        Scalar::from_repr(FieldBytes::try_from(&*b).unwrap()).unwrap(),
-                    )
-                })
-                .unwrap(),
-            hex::decode("cb15c36dfe7b15c253e3f9fde1fd9ccfbd75839ff6dccca49700cb831dc5802e")
-                .map(|b| {
-                    IdentifierPrimeField::from(
-                        Scalar::from_repr(FieldBytes::try_from(&*b).unwrap()).unwrap(),
-                    )
-                })
-                .unwrap(),
-            hex::decode("bb3a92d716f6a8d94d82295fd120b23d42ec8543a405ecd82e519ab0fe4ef965")
-                .map(|b| {
-                    IdentifierPrimeField::from(
-                        Scalar::from_repr(FieldBytes::try_from(&*b).unwrap()).unwrap(),
-                    )
-                })
-                .unwrap(),
-            hex::decode("a0fff4c9e992f0d1acc8bc90fe6ae31dee280a0175a028a6333dde56de2121ec")
-                .map(|b| {
-                    IdentifierPrimeField::from(
-                        Scalar::from_repr(FieldBytes::try_from(&*b).unwrap()).unwrap(),
-                    )
-                })
-                .unwrap(),
-        ];
-        let mut last_i = 0;
-        for (i, id) in collection.iter().enumerate() {
-            assert_eq!(id, expected[i]);
-            last_i = i;
-        }
-        assert_eq!(last_i, expected.len() - 1);
+
+        let expected = list
+            .iter()
+            .cloned()
+            .chain(RANDOM_IDS.iter().map(|hex| id_from_hex(hex)));
+        assert!(collection.iter().eq(expected));
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     #[test]
     fn test_empty_list_and_sequential_number_generator() {
-        let list: [IdentifierPrimeField<Scalar>; 0] = [];
+        let list: [Id; 0] = [];
         let generators = [
             ParticipantIdGenerator::list(&list),
-            ParticipantIdGenerator::sequential(None, None, NonZeroUsize::new(5).unwrap()),
+            ParticipantIdGenerator::sequential(None, None, five()),
         ];
         let collection = ParticipantIdGeneratorCollection::from(&generators);
         let list: Vec<_> = collection.iter().collect();
-        assert_eq!(list.len(), 5);
-        assert_eq!(list[0], IdentifierPrimeField::from(Scalar::from(1u64)));
-        assert_eq!(list[1], IdentifierPrimeField::from(Scalar::from(2u64)));
-        assert_eq!(list[2], IdentifierPrimeField::from(Scalar::from(3u64)));
-        assert_eq!(list[3], IdentifierPrimeField::from(Scalar::from(4u64)));
-        assert_eq!(list[4], IdentifierPrimeField::from(Scalar::from(5u64)));
+        assert_eq!(list, ids(1..=5));
     }
 
     #[test]
     fn participant_id_generator_constructors_and_display_work() {
-        let default = ParticipantIdGenerator::<IdentifierPrimeField<Scalar>>::default();
+        let default = ParticipantIdGenerator::<Id>::default();
         assert_eq!(
             default.to_string(),
             "Sequential { start: 0000000000000000000000000000000000000000000000000000000000000001, increment: 0000000000000000000000000000000000000000000000000000000000000001, count: 65535 }"
         );
 
         let sequential = ParticipantIdGenerator::sequential(
-            Some(IdentifierPrimeField::from(Scalar::from(2u64))),
-            Some(IdentifierPrimeField::from(Scalar::from(3u64))),
+            Some(id(2)),
+            Some(id(3)),
             NonZeroUsize::new(2).unwrap(),
         );
         assert_eq!(
@@ -605,52 +384,64 @@ mod tests {
             "Sequential { start: 0000000000000000000000000000000000000000000000000000000000000002, increment: 0000000000000000000000000000000000000000000000000000000000000003, count: 2 }"
         );
 
-        let random = ParticipantIdGenerator::<IdentifierPrimeField<Scalar>>::random(
-            [0xab; 32],
-            NonZeroUsize::new(1).unwrap(),
-        );
+        let random =
+            ParticipantIdGenerator::<Id>::random([0xab; 32], NonZeroUsize::new(1).unwrap());
         assert_eq!(
             random.to_string(),
             "Random { seed: abababababababababababababababababababababababababababababababab, count: 1 }"
         );
 
-        let ids = [
-            IdentifierPrimeField::from(Scalar::from(4u64)),
-            IdentifierPrimeField::from(Scalar::from(5u64)),
-        ];
+        let list = ids([4, 5]);
         assert_eq!(
-            ParticipantIdGenerator::list(&ids).to_string(),
+            ParticipantIdGenerator::list(&list).to_string(),
             "List { list: 0000000000000000000000000000000000000000000000000000000000000004, 0000000000000000000000000000000000000000000000000000000000000005, }"
         );
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     #[test]
     fn participant_id_generator_collection_accepts_vec_sources() {
-        let ids = vec![
-            IdentifierPrimeField::from(Scalar::from(8u64)),
-            IdentifierPrimeField::from(Scalar::from(9u64)),
-        ];
-        let list_generator = ParticipantIdGenerator::from(&ids);
+        let list = ids([8, 9]);
+        let list_generator = ParticipantIdGenerator::from(list.as_slice());
         let generators = vec![list_generator];
-        let collection = ParticipantIdGeneratorCollection::from(&generators);
+        let collection = ParticipantIdGeneratorCollection::from(generators.as_slice());
 
-        assert_eq!(collection.iter().collect::<Vec<_>>(), ids);
+        assert_eq!(collection.iter().collect::<Vec<_>>(), list);
     }
 
     #[test]
-    fn invalid_generators_stop_collection_iteration() {
-        let ids = [IdentifierPrimeField::from(Scalar::from(2u64))];
+    fn invalid_generators_stop_collection_iteration_for_good() {
+        let list = ids([2]);
         let generators = [
             ParticipantIdGenerator::Sequential {
-                start: IdentifierPrimeField::from(Scalar::from(1u64)),
-                increment: IdentifierPrimeField::from(Scalar::from(1u64)),
+                start: id(1),
+                increment: id(1),
                 count: 0,
             },
-            ParticipantIdGenerator::list(&ids),
+            ParticipantIdGenerator::list(&list),
         ];
         let collection = ParticipantIdGeneratorCollection::from(&generators);
 
-        assert_eq!(collection.iter().next(), None);
+        let mut iter = collection.iter();
+        assert_eq!(iter.next(), None);
+        // Fused: the list generator after the broken one is never reached.
+        assert_eq!(iter.next(), None);
+
+        assert_eq!(
+            generators[0].try_iter().err(),
+            Some(Error::InvalidGenerator(
+                "The count must be greater than zero"
+            ))
+        );
+    }
+
+    #[test]
+    fn zero_identifier_ends_only_its_own_generator() {
+        let list = ids([3, 0, 4]);
+        let generators = [
+            ParticipantIdGenerator::list(&list),
+            ParticipantIdGenerator::sequential(Some(id(7)), None, NonZeroUsize::new(2).unwrap()),
+        ];
+        let collection = ParticipantIdGeneratorCollection::from(&generators);
+        assert_eq!(collection.iter().collect::<Vec<_>>(), ids([3, 7, 8]));
     }
 }

@@ -352,7 +352,7 @@ macro_rules! binary_field {
             fn invert(&self) -> ::subtle::CtOption<Self> {
                 ::subtle::CtOption::new(
                     self.inverse_or_zero(),
-                    $crate::util::CtIsNotZero::ct_is_not_zero(&self.0).into(),
+                    ::ctutils::CtEq::ct_ne(&self.0, &0).into(),
                 )
             }
 
@@ -360,8 +360,8 @@ macro_rules! binary_field {
             /// `frobenius_root`. Defined unless `div = 0 ≠ num`.
             fn sqrt_ratio(num: &Self, div: &Self) -> (::subtle::Choice, Self) {
                 let root = (*num / *div).frobenius_root();
-                let defined = $crate::util::CtIsZero::ct_is_zero(&num.0)
-                    | $crate::util::CtIsNotZero::ct_is_not_zero(&div.0);
+                let defined =
+                    ::ctutils::CtEq::ct_eq(&num.0, &0) | ::ctutils::CtEq::ct_ne(&div.0, &0);
                 (defined.into(), root)
             }
         }
@@ -825,7 +825,7 @@ macro_rules! binary_field {
                 shares: &[$crate::Vec<u8>],
             ) -> $crate::VsssResult<$crate::Vec<Self>> {
                 let xs: $crate::Vec<Self> = shares.iter().map(|share| Self(share[0])).collect();
-                if xs.iter().any(|x| $crate::util::CtIsZero::ct_is_zero(&x.0).to_bool()) {
+                if xs.iter().any(|x| ::ctutils::CtEq::ct_eq(&x.0, &0).to_bool()) {
                     return Err($crate::Error::SharingInvalidIdentifier);
                 }
                 if xs.iter().enumerate().any(|(i, x)| xs[i + 1..].contains(x)) {

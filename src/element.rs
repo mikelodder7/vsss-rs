@@ -1,5 +1,62 @@
 //! Share identifiers for secret sharing schemes.
 
+/// Implements `Deref`, `DerefMut`, `AsRef`, `AsMut` and `From<Inner>` for a
+/// single-field tuple newtype.
+///
+/// ```text
+/// impl_newtype_access!(impl[const LIMBS: usize] IdentifierUint<LIMBS> => Uint<LIMBS>
+///     where Uint<LIMBS>: Encoding);
+/// ```
+#[cfg(any(feature = "bigint", feature = "curve", feature = "primitive"))]
+macro_rules! impl_newtype_access {
+    (impl[$($generics:tt)*] $wrapper:ty => $inner:ty $(where $($bounds:tt)*)?) => {
+        impl<$($generics)*> core::ops::Deref for $wrapper $(where $($bounds)*)? {
+            type Target = $inner;
+
+            fn deref(&self) -> &Self::Target {
+                &self.0
+            }
+        }
+
+        impl<$($generics)*> core::ops::DerefMut for $wrapper $(where $($bounds)*)? {
+            fn deref_mut(&mut self) -> &mut Self::Target {
+                &mut self.0
+            }
+        }
+
+        impl<$($generics)*> AsRef<$inner> for $wrapper $(where $($bounds)*)? {
+            fn as_ref(&self) -> &$inner {
+                &self.0
+            }
+        }
+
+        impl<$($generics)*> AsMut<$inner> for $wrapper $(where $($bounds)*)? {
+            fn as_mut(&mut self) -> &mut $inner {
+                &mut self.0
+            }
+        }
+
+        impl<$($generics)*> From<$inner> for $wrapper $(where $($bounds)*)? {
+            fn from(value: $inner) -> Self {
+                Self(value)
+            }
+        }
+    };
+}
+
+/// Implements `From<Wrapper> for Inner` for a newtype whose inner type is
+/// concrete enough to satisfy the orphan rules.
+#[cfg(feature = "bigint")]
+macro_rules! impl_newtype_into {
+    (impl[$($generics:tt)*] $wrapper:ty => $inner:ty $(where $($bounds:tt)*)?) => {
+        impl<$($generics)*> From<$wrapper> for $inner $(where $($bounds)*)? {
+            fn from(value: $wrapper) -> Self {
+                value.0
+            }
+        }
+    };
+}
+
 #[cfg(all(feature = "bigint", any(feature = "alloc", feature = "std")))]
 mod biguint;
 #[cfg(all(feature = "bigint", any(feature = "alloc", feature = "std")))]
@@ -40,6 +97,28 @@ use core::{
 };
 use ctutils::Choice;
 use rand_core::CryptoRng;
+
+/// Writes `bytes` as lowercase hex, the `Display` form shared by the share
+/// element newtypes.
+#[cfg(any(feature = "curve", feature = "primitive"))]
+pub(crate) fn fmt_hex(bytes: &[u8], f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    bytes.iter().try_for_each(|b| write!(f, "{b:02x}"))
+}
+
+/// Checks the `ShareElement` contract every identifier type shares:
+/// `serialize`, `deserialize`, `from_slice` and `to_vec` agree on `bytes`,
+/// `default` is `zero`, and only `zero` reports `is_zero`.
+#[cfg(test)]
+pub(crate) fn assert_share_identifier_round_trip<T: ShareIdentifier>(value: &T, bytes: &[u8]) {
+    let serialized = value.serialize();
+    assert_eq!(serialized.as_ref(), bytes);
+    assert_eq!(T::deserialize(&serialized).as_ref(), Ok(value));
+    assert_eq!(T::from_slice(bytes).as_ref(), Ok(value));
+    assert_eq!(value.to_vec(), bytes);
+    assert_eq!(T::default(), T::zero());
+    assert_eq!(T::zero().is_zero().to_u8(), 1);
+    assert_eq!(T::one().is_zero().to_u8(), 0);
+}
 
 /// A value used to represent a share element for secret shares.
 /// A share element can either be the share identifier or the share value.

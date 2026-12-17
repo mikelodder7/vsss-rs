@@ -19,7 +19,7 @@
 use core::{
     fmt::{self, Display, Formatter},
     hash::{Hash, Hasher},
-    ops::{Deref, DerefMut, Mul},
+    ops::Mul,
 };
 use crypto_bigint::{
     Encoding, RandomMod, Uint,
@@ -62,11 +62,7 @@ where
     Uint<LIMBS>: Encoding,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let bytes = <Uint<LIMBS> as Encoding>::to_be_bytes(&self.0.retrieve());
-        for &b in bytes.as_ref() {
-            write!(f, "{:02x}", b)?;
-        }
-        Ok(())
+        write!(f, "{:x}", self.0.retrieve())
     }
 }
 
@@ -100,57 +96,14 @@ where
     }
 }
 
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> Deref
-    for IdentifierConstMontyResidue<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    type Target = ConstMontyForm<MOD, LIMBS>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> DerefMut
-    for IdentifierConstMontyResidue<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> AsRef<ConstMontyForm<MOD, LIMBS>>
-    for IdentifierConstMontyResidue<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_ref(&self) -> &ConstMontyForm<MOD, LIMBS> {
-        &self.0
-    }
-}
-
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> AsMut<ConstMontyForm<MOD, LIMBS>>
-    for IdentifierConstMontyResidue<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_mut(&mut self) -> &mut ConstMontyForm<MOD, LIMBS> {
-        &mut self.0
-    }
-}
-
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> From<ConstMontyForm<MOD, LIMBS>>
-    for IdentifierConstMontyResidue<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: ConstMontyForm<MOD, LIMBS>) -> Self {
-        Self(value)
-    }
-}
+impl_newtype_access!(
+    impl[MOD: ConstMontyParams<LIMBS>, const LIMBS: usize] IdentifierConstMontyResidue<MOD, LIMBS>
+        => ConstMontyForm<MOD, LIMBS> where Uint<LIMBS>: Encoding
+);
+impl_newtype_into!(
+    impl[MOD: ConstMontyParams<LIMBS>, const LIMBS: usize] IdentifierConstMontyResidue<MOD, LIMBS>
+        => ConstMontyForm<MOD, LIMBS> where Uint<LIMBS>: Encoding
+);
 
 impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> From<&ConstMontyForm<MOD, LIMBS>>
     for IdentifierConstMontyResidue<MOD, LIMBS>
@@ -169,16 +122,6 @@ where
 {
     fn from(value: &IdentifierConstMontyResidue<MOD, LIMBS>) -> Self {
         Self(value.0)
-    }
-}
-
-impl<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize> From<IdentifierConstMontyResidue<MOD, LIMBS>>
-    for ConstMontyForm<MOD, LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: IdentifierConstMontyResidue<MOD, LIMBS>) -> Self {
-        value.0
     }
 }
 
@@ -330,11 +273,7 @@ where
     Uint<LIMBS>: Encoding,
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let bytes = <Uint<LIMBS> as Encoding>::to_be_bytes(&self.0.retrieve());
-        for &b in bytes.as_ref() {
-            write!(f, "{:02x}", b)?;
-        }
-        Ok(())
+        write!(f, "{:x}", self.0.retrieve())
     }
 }
 
@@ -365,52 +304,14 @@ where
     }
 }
 
-impl<const LIMBS: usize> Deref for IdentifierMontyResidue<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    type Target = FixedMontyForm<LIMBS>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<const LIMBS: usize> DerefMut for IdentifierMontyResidue<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<const LIMBS: usize> AsRef<FixedMontyForm<LIMBS>> for IdentifierMontyResidue<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_ref(&self) -> &FixedMontyForm<LIMBS> {
-        &self.0
-    }
-}
-
-impl<const LIMBS: usize> AsMut<FixedMontyForm<LIMBS>> for IdentifierMontyResidue<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn as_mut(&mut self) -> &mut FixedMontyForm<LIMBS> {
-        &mut self.0
-    }
-}
-
-impl<const LIMBS: usize> From<FixedMontyForm<LIMBS>> for IdentifierMontyResidue<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: FixedMontyForm<LIMBS>) -> Self {
-        Self(value)
-    }
-}
+impl_newtype_access!(
+    impl[const LIMBS: usize] IdentifierMontyResidue<LIMBS> => FixedMontyForm<LIMBS>
+        where Uint<LIMBS>: Encoding
+);
+impl_newtype_into!(
+    impl[const LIMBS: usize] IdentifierMontyResidue<LIMBS> => FixedMontyForm<LIMBS>
+        where Uint<LIMBS>: Encoding
+);
 
 impl<const LIMBS: usize> From<&FixedMontyForm<LIMBS>> for IdentifierMontyResidue<LIMBS>
 where
@@ -418,15 +319,6 @@ where
 {
     fn from(value: &FixedMontyForm<LIMBS>) -> Self {
         Self(*value)
-    }
-}
-
-impl<const LIMBS: usize> From<IdentifierMontyResidue<LIMBS>> for FixedMontyForm<LIMBS>
-where
-    Uint<LIMBS>: Encoding,
-{
-    fn from(value: IdentifierMontyResidue<LIMBS>) -> Self {
-        value.0
     }
 }
 
@@ -447,6 +339,7 @@ mod tests {
         ConstMontyForm, FixedMontyForm, FixedMontyParams, IdentifierConstMontyResidue,
         IdentifierMontyResidue,
     };
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{Error, ShareElement, ShareIdentifier};
     use crypto_bigint::{Odd, U64, const_monty_params};
     use rand_core::SeedableRng;
@@ -475,21 +368,14 @@ mod tests {
     #[test]
     fn const_monty_identifier_share_element_methods_round_trip() {
         let identifier = const_id(3);
-        let serialized = identifier.serialize();
-
+        assert_share_identifier_round_trip(&identifier, &[0, 0, 0, 0, 0, 0, 0, 3]);
         assert_eq!(identifier.to_string(), "0000000000000003");
-        assert_eq!(serialized.as_ref(), [0, 0, 0, 0, 0, 0, 0, 3]);
-        assert_eq!(ConstId::deserialize(&serialized), Ok(identifier));
-        assert_eq!(ConstId::from_slice(serialized.as_ref()), Ok(identifier));
-        assert_eq!(identifier.to_vec(), serialized.as_ref());
         assert_eq!(
             ConstId::from_slice(&[1, 2]),
             Err(Error::InvalidShareElement)
         );
         assert_eq!(ConstId::ZERO, ConstId::zero());
         assert_eq!(ConstId::ONE, ConstId::one());
-        assert_eq!(ConstId::zero().is_zero().to_u8(), 1);
-        assert_eq!(ConstId::one().is_zero().to_u8(), 0);
     }
 
     #[test]

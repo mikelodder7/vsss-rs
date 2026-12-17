@@ -3,17 +3,14 @@ use super::uint;
 use crate::*;
 use core::{
     fmt::{self, Display, Formatter},
-    ops::{Add, AddAssign, Deref, DerefMut, Mul, MulAssign, Neg, Sub, SubAssign},
+    ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign},
 };
 #[cfg(feature = "bigint")]
-use crypto_bigint::{Encoding, modular::ConstMontyParams};
+use crypto_bigint::{Encoding, Uint, modular::ConstMontyParams};
 use ctutils::Choice;
-use elliptic_curve::{Group, group::GroupEncoding};
 #[cfg(feature = "bigint")]
-use elliptic_curve::{
-    bigint::{self, ArrayEncoding, modular::ConstMontyParams as ResidueParams},
-    ops::Reduce,
-};
+use elliptic_curve::ops::Reduce;
+use elliptic_curve::{Group, group::GroupEncoding};
 use rand_core::CryptoRng;
 
 /// A share verifier group element.
@@ -27,44 +24,11 @@ pub struct ValueGroup<G: Group + GroupEncoding + Default>(
     #[cfg_attr(feature = "curve-serde", serde(with = "elliptic_curve_tools::group"))] pub G,
 );
 
+impl_newtype_access!(impl[G: Group + GroupEncoding + Default] ValueGroup<G> => G);
+
 impl<G: Group + GroupEncoding + Default> Display for ValueGroup<G> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for &b in self.0.to_bytes().as_ref() {
-            write!(f, "{:02x}", b)?;
-        }
-        Ok(())
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> Deref for ValueGroup<G> {
-    type Target = G;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> DerefMut for ValueGroup<G> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> AsRef<G> for ValueGroup<G> {
-    fn as_ref(&self) -> &G {
-        &self.0
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> AsMut<G> for ValueGroup<G> {
-    fn as_mut(&mut self) -> &mut G {
-        &mut self.0
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> From<G> for ValueGroup<G> {
-    fn from(value: G) -> Self {
-        Self(value)
+        fmt_hex(self.0.to_bytes().as_ref(), f)
     }
 }
 
@@ -151,385 +115,96 @@ impl<G: Group + GroupEncoding + Default> ShareElement for ValueGroup<G> {
     }
 }
 
-impl<G: Group + GroupEncoding + Default> Mul<IdentifierPrimeField<G::Scalar>> for ValueGroup<G> {
-    type Output = Self;
-
-    fn mul(self, rhs: IdentifierPrimeField<G::Scalar>) -> Self::Output {
-        Self(self.0 * rhs.0)
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> Mul<&IdentifierPrimeField<G::Scalar>> for ValueGroup<G> {
-    type Output = Self;
-
-    fn mul(self, rhs: &IdentifierPrimeField<G::Scalar>) -> Self::Output {
-        Self(self.0 * rhs.0)
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> Mul<IdentifierPrimeField<G::Scalar>> for &ValueGroup<G> {
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: IdentifierPrimeField<G::Scalar>) -> Self::Output {
-        ValueGroup(self.0 * rhs.0)
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> Mul<&IdentifierPrimeField<G::Scalar>> for &ValueGroup<G> {
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: &IdentifierPrimeField<G::Scalar>) -> Self::Output {
-        ValueGroup(self.0 * rhs.0)
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> MulAssign<IdentifierPrimeField<G::Scalar>>
-    for ValueGroup<G>
-{
-    fn mul_assign(&mut self, rhs: IdentifierPrimeField<G::Scalar>) {
-        self.0 *= rhs.0;
-    }
-}
-
-impl<G: Group + GroupEncoding + Default> MulAssign<&IdentifierPrimeField<G::Scalar>>
-    for ValueGroup<G>
-{
-    fn mul_assign(&mut self, rhs: &IdentifierPrimeField<G::Scalar>) {
-        self.0 *= rhs.0;
-    }
-}
-
 impl<G: Group + GroupEncoding + Default> From<&IdentifierPrimeField<G::Scalar>> for ValueGroup<G> {
     fn from(id: &IdentifierPrimeField<G::Scalar>) -> Self {
         Self(G::generator() * id.0)
     }
 }
 
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    Mul<IdentifierPrimitive<P, BYTES>> for ValueGroup<G>
-{
-    type Output = Self;
+/// Implements `Mul` and `MulAssign` (by value and by reference, on
+/// `ValueGroup<G>` and `&ValueGroup<G>`) for an identifier type that converts
+/// into `IdentifierPrimeField<G::Scalar>` by reference.
+macro_rules! impl_group_scalar_mul {
+    ($(#[$meta:meta])* impl[$($generics:tt)*] $rhs:ty $(where $($bounds:tt)*)?) => {
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> Mul<$rhs> for ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            type Output = Self;
 
-    fn mul(self, rhs: IdentifierPrimitive<P, BYTES>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        Self(self.0 * id.0)
-    }
+            fn mul(self, rhs: $rhs) -> Self::Output {
+                self * &rhs
+            }
+        }
+
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> Mul<&$rhs> for ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            type Output = Self;
+
+            fn mul(self, rhs: &$rhs) -> Self::Output {
+                Self(self.0 * IdentifierPrimeField::<G::Scalar>::from(rhs).0)
+            }
+        }
+
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> Mul<$rhs> for &ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            type Output = ValueGroup<G>;
+
+            fn mul(self, rhs: $rhs) -> Self::Output {
+                *self * &rhs
+            }
+        }
+
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> Mul<&$rhs> for &ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            type Output = ValueGroup<G>;
+
+            fn mul(self, rhs: &$rhs) -> Self::Output {
+                *self * rhs
+            }
+        }
+
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> MulAssign<$rhs> for ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            fn mul_assign(&mut self, rhs: $rhs) {
+                *self *= &rhs;
+            }
+        }
+
+        $(#[$meta])*
+        impl<G: Group + GroupEncoding + Default, $($generics)*> MulAssign<&$rhs> for ValueGroup<G>
+        $(where $($bounds)*)?
+        {
+            fn mul_assign(&mut self, rhs: &$rhs) {
+                self.0 *= IdentifierPrimeField::<G::Scalar>::from(rhs).0;
+            }
+        }
+    };
 }
 
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    Mul<&IdentifierPrimitive<P, BYTES>> for ValueGroup<G>
-{
-    type Output = Self;
-
-    fn mul(self, rhs: &IdentifierPrimitive<P, BYTES>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    Mul<IdentifierPrimitive<P, BYTES>> for &ValueGroup<G>
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: IdentifierPrimitive<P, BYTES>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    Mul<&IdentifierPrimitive<P, BYTES>> for &ValueGroup<G>
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: &IdentifierPrimitive<P, BYTES>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    MulAssign<IdentifierPrimitive<P, BYTES>> for ValueGroup<G>
-{
-    fn mul_assign(&mut self, rhs: IdentifierPrimitive<P, BYTES>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "primitive")]
-impl<G: Group + GroupEncoding + Default, P: Primitive<BYTES>, const BYTES: usize>
-    MulAssign<&IdentifierPrimitive<P, BYTES>> for ValueGroup<G>
-{
-    fn mul_assign(&mut self, rhs: &IdentifierPrimitive<P, BYTES>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> Mul<uint::IdentifierUint<LIMBS>>
-    for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: uint::IdentifierUint<LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> Mul<&uint::IdentifierUint<LIMBS>>
-    for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: &uint::IdentifierUint<LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> Mul<uint::IdentifierUint<LIMBS>>
-    for &ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: uint::IdentifierUint<LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> Mul<&uint::IdentifierUint<LIMBS>>
-    for &ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: &uint::IdentifierUint<LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> MulAssign<uint::IdentifierUint<LIMBS>>
-    for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: uint::IdentifierUint<LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, const LIMBS: usize> MulAssign<&uint::IdentifierUint<LIMBS>>
-    for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: &uint::IdentifierUint<LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    Mul<IdentifierConstMontyResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: IdentifierConstMontyResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierConstMontyResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: &IdentifierConstMontyResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    Mul<IdentifierConstMontyResidue<MOD, LIMBS>> for &ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: IdentifierConstMontyResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierConstMontyResidue<MOD, LIMBS>> for &ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: &IdentifierConstMontyResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    MulAssign<IdentifierConstMontyResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: IdentifierConstMontyResidue<MOD, LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    MulAssign<&IdentifierConstMontyResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: &IdentifierConstMontyResidue<MOD, LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    Mul<IdentifierResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: IdentifierResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = Self;
-
-    fn mul(self, rhs: &IdentifierResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        Self(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    Mul<IdentifierResidue<MOD, LIMBS>> for &ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: IdentifierResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierResidue<MOD, LIMBS>> for &ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    type Output = ValueGroup<G>;
-
-    fn mul(self, rhs: &IdentifierResidue<MOD, LIMBS>) -> Self::Output {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        ValueGroup(self.0 * id.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    MulAssign<IdentifierResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: IdentifierResidue<MOD, LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(&rhs);
-        self.0 *= id.0;
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<G: Group + GroupEncoding + Default, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    MulAssign<&IdentifierResidue<MOD, LIMBS>> for ValueGroup<G>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-    G::Scalar: Reduce<bigint::Uint<LIMBS>>,
-{
-    fn mul_assign(&mut self, rhs: &IdentifierResidue<MOD, LIMBS>) {
-        let id = IdentifierPrimeField::<G::Scalar>::from(rhs);
-        self.0 *= id.0;
-    }
-}
+impl_group_scalar_mul!(impl[] IdentifierPrimeField<G::Scalar>);
+impl_group_scalar_mul!(
+    #[cfg(feature = "primitive")]
+    impl[P: Primitive<BYTES>, const BYTES: usize] IdentifierPrimitive<P, BYTES>
+);
+impl_group_scalar_mul!(
+    #[cfg(feature = "bigint")]
+    impl[const LIMBS: usize] uint::IdentifierUint<LIMBS>
+        where Uint<LIMBS>: Encoding, G::Scalar: Reduce<Uint<LIMBS>>
+);
+impl_group_scalar_mul!(
+    #[cfg(feature = "bigint")]
+    impl[MOD: ConstMontyParams<LIMBS>, const LIMBS: usize] IdentifierConstMontyResidue<MOD, LIMBS>
+        where Uint<LIMBS>: Encoding, G::Scalar: Reduce<Uint<LIMBS>>
+);
 
 #[cfg(feature = "zeroize")]
 impl<G: Group + GroupEncoding + Default> zeroize::DefaultIsZeroes for ValueGroup<G> {}
@@ -553,7 +228,6 @@ mod tests {
         Error, IdentifierConstMontyResidue, IdentifierPrimeField, IdentifierPrimitive,
         IdentifierResidue, ShareElement,
     };
-    use core::ops::{Mul, MulAssign};
     use crypto_bigint::{U256 as CryptoU256, const_monty_params};
     use elliptic_curve::bigint::{U256 as EcU256, const_monty_params as ec_const_monty_params};
     use k256::{ProjectivePoint, Scalar};
@@ -572,6 +246,29 @@ mod tests {
 
     fn generator() -> ValueGroup<ProjectivePoint> {
         ValueGroup(ProjectivePoint::GENERATOR)
+    }
+
+    /// Checks every `Mul`/`MulAssign` form (by value and by reference, on the
+    /// value and on a reference) against `expected = generator * rhs`.
+    macro_rules! assert_scalar_mul_forms {
+        ($rhs:expr, $expected:expr, $squared:expr) => {{
+            let rhs = $rhs;
+            let generator = generator();
+            assert_eq!(generator * rhs, $expected);
+            assert_eq!(generator * &rhs, $expected);
+            assert_eq!(&generator * rhs, $expected);
+            assert_eq!(&generator * &rhs, $expected);
+
+            let mut assigned = generator;
+            assigned *= rhs;
+            assert_eq!(assigned, $expected);
+            assigned *= &rhs;
+            assert_eq!(assigned, $squared);
+        }};
+    }
+
+    fn scaled(scalar: u64) -> ValueGroup<ProjectivePoint> {
+        ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(scalar))
     }
 
     #[test]
@@ -596,6 +293,7 @@ mod tests {
             Err(Error::InvalidShareElement)
         );
         assert_eq!(ValueGroup::<ProjectivePoint>::zero().is_zero().to_u8(), 1);
+        assert_eq!(ValueGroup::<ProjectivePoint>::one().is_zero().to_u8(), 0);
         assert_eq!(ValueGroup::<ProjectivePoint>::one(), point);
         assert_eq!(
             ValueGroup::<ProjectivePoint>::identity(),
@@ -620,188 +318,36 @@ mod tests {
         assert_eq!(generator + twice, thrice);
         assert_eq!(thrice - generator, twice);
         assert_eq!(-generator + generator, ValueGroup::identity());
-        assert_eq!(generator * two, twice);
-        assert_eq!(
-            <ValueGroup<ProjectivePoint> as Mul<&IdentifierPrimeField<Scalar>>>::mul(
-                generator, &three
-            ),
-            thrice
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<IdentifierPrimeField<Scalar>>>::mul(
-                &generator, two
-            ),
-            twice
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<&IdentifierPrimeField<Scalar>>>::mul(
-                &generator, &three
-            ),
-            thrice
-        );
+        assert_scalar_mul_forms!(two, twice, scaled(4));
+        assert_scalar_mul_forms!(three, thrice, scaled(9));
 
         mutable += generator;
         mutable -= generator;
         assert_eq!(mutable, generator);
-        mutable *= two;
-        assert_eq!(mutable, twice);
-        <ValueGroup<ProjectivePoint> as MulAssign<&IdentifierPrimeField<Scalar>>>::mul_assign(
-            &mut mutable,
-            &three,
-        );
-        assert_eq!(
-            mutable,
-            ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(6u64))
-        );
         assert_eq!(ValueGroup::<ProjectivePoint>::from(&three), thrice);
     }
 
     #[test]
     fn group_multiplies_with_supported_identifier_wrappers() {
-        let generator = generator();
-        let primitive = IdentifierPrimitive::<u16, 2>(4);
-        let expected4 = ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(4u64));
-        let expected6 = ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(6u64));
-        let expected7 = ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(7u64));
-        let expected8 = ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(8u64));
+        assert_scalar_mul_forms!(IdentifierPrimitive::<u16, 2>(4), scaled(4), scaled(16));
+
         let crypto_uint = crate::element::uint::IdentifierUint::<4>::from_slice(
             CryptoU256::from(6u64).to_be_bytes().as_ref(),
         )
         .unwrap();
+        assert_scalar_mul_forms!(crypto_uint, scaled(6), scaled(36));
+
         let residue = IdentifierResidue::<EcResidueMod, 4>::from_slice(
             EcU256::from(7u64).to_be_bytes().as_ref(),
         )
         .unwrap();
+        assert_scalar_mul_forms!(residue, scaled(7), scaled(49));
+
         let const_monty = IdentifierConstMontyResidue::<CryptoResidueMod, 4>::from_slice(
             CryptoU256::from(8u64).to_be_bytes().as_ref(),
         )
         .unwrap();
-
-        assert_eq!(generator * primitive, expected4);
-        assert_eq!(
-            <ValueGroup<ProjectivePoint> as Mul<&IdentifierPrimitive<u16, 2>>>::mul(
-                generator, &primitive
-            ),
-            expected4
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<IdentifierPrimitive<u16, 2>>>::mul(
-                &generator, primitive
-            ),
-            expected4
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<&IdentifierPrimitive<u16, 2>>>::mul(
-                &generator, &primitive
-            ),
-            expected4
-        );
-
-        let mut assigned = generator;
-        assigned *= primitive;
-        assert_eq!(assigned, expected4);
-        <ValueGroup<ProjectivePoint> as MulAssign<&IdentifierPrimitive<u16, 2>>>::mul_assign(
-            &mut assigned,
-            &primitive,
-        );
-        assert_eq!(
-            assigned,
-            ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(16u64))
-        );
-
-        assert_eq!(generator * crypto_uint, expected6);
-        assert_eq!(
-            <ValueGroup<ProjectivePoint> as Mul<&crate::element::uint::IdentifierUint<4>>>::mul(
-                generator,
-                &crypto_uint
-            ),
-            expected6
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<crate::element::uint::IdentifierUint<4>>>::mul(
-                &generator,
-                crypto_uint
-            ),
-            expected6
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<&crate::element::uint::IdentifierUint<4>>>::mul(
-                &generator,
-                &crypto_uint
-            ),
-            expected6
-        );
-        let mut assigned = generator;
-        assigned *= crypto_uint;
-        assert_eq!(assigned, expected6);
-        <ValueGroup<ProjectivePoint> as MulAssign<
-            &crate::element::uint::IdentifierUint<4>,
-        >>::mul_assign(&mut assigned, &crypto_uint);
-        assert_eq!(
-            assigned,
-            ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(36u64))
-        );
-
-        assert_eq!(generator * residue, expected7);
-        assert_eq!(
-            <ValueGroup<ProjectivePoint> as Mul<&IdentifierResidue<EcResidueMod, 4>>>::mul(
-                generator, &residue
-            ),
-            expected7
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<IdentifierResidue<EcResidueMod, 4>>>::mul(
-                &generator, residue
-            ),
-            expected7
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<&IdentifierResidue<EcResidueMod, 4>>>::mul(
-                &generator, &residue
-            ),
-            expected7
-        );
-        let mut assigned = generator;
-        assigned *= residue;
-        assert_eq!(assigned, expected7);
-        <ValueGroup<ProjectivePoint> as MulAssign<&IdentifierResidue<EcResidueMod, 4>>>::mul_assign(
-            &mut assigned,
-            &residue,
-        );
-        assert_eq!(
-            assigned,
-            ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(49u64))
-        );
-
-        assert_eq!(generator * const_monty, expected8);
-        assert_eq!(
-            <ValueGroup<ProjectivePoint> as Mul<
-                &IdentifierConstMontyResidue<CryptoResidueMod, 4>,
-            >>::mul(generator, &const_monty),
-            expected8
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<
-                IdentifierConstMontyResidue<CryptoResidueMod, 4>,
-            >>::mul(&generator, const_monty),
-            expected8
-        );
-        assert_eq!(
-            <&ValueGroup<ProjectivePoint> as Mul<
-                &IdentifierConstMontyResidue<CryptoResidueMod, 4>,
-            >>::mul(&generator, &const_monty),
-            expected8
-        );
-        let mut assigned = generator;
-        assigned *= const_monty;
-        assert_eq!(assigned, expected8);
-        <ValueGroup<ProjectivePoint> as MulAssign<
-            &IdentifierConstMontyResidue<CryptoResidueMod, 4>,
-        >>::mul_assign(&mut assigned, &const_monty);
-        assert_eq!(
-            assigned,
-            ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(64u64))
-        );
+        assert_scalar_mul_forms!(const_monty, scaled(8), scaled(64));
     }
 
     #[cfg(feature = "zeroize")]

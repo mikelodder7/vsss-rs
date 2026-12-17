@@ -4,15 +4,12 @@ use core::{
     cmp::Ordering,
     fmt::{self, Display, Formatter},
     hash::{Hash, Hasher},
-    ops::{Deref, DerefMut, Mul},
+    ops::Mul,
 };
 #[cfg(feature = "bigint")]
-use crypto_bigint::{Encoding, modular::ConstMontyParams};
+use crypto_bigint::{Encoding, Uint, modular::ConstMontyParams};
 #[cfg(feature = "bigint")]
-use elliptic_curve::{
-    bigint::{self, ArrayEncoding, modular::ConstMontyParams as ResidueParams},
-    ops::Reduce,
-};
+use elliptic_curve::ops::Reduce;
 
 use elliptic_curve::{Field, PrimeField, scalar::IsHigh};
 
@@ -31,12 +28,11 @@ pub struct IdentifierPrimeField<F: PrimeField>(
     pub F,
 );
 
+impl_newtype_access!(impl[F: PrimeField] IdentifierPrimeField<F> => F);
+
 impl<F: PrimeField> Display for IdentifierPrimeField<F> {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        for &b in self.0.to_repr().as_ref() {
-            write!(f, "{:02x}", b)?;
-        }
-        Ok(())
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        fmt_hex(self.0.to_repr().as_ref(), f)
     }
 }
 
@@ -65,38 +61,6 @@ impl<F: PrimeField + IsHigh> Ord for IdentifierPrimeField<F> {
     }
 }
 
-impl<F: PrimeField> Deref for IdentifierPrimeField<F> {
-    type Target = F;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<F: PrimeField> DerefMut for IdentifierPrimeField<F> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<F: PrimeField> AsRef<F> for IdentifierPrimeField<F> {
-    fn as_ref(&self) -> &F {
-        &self.0
-    }
-}
-
-impl<F: PrimeField> AsMut<F> for IdentifierPrimeField<F> {
-    fn as_mut(&mut self) -> &mut F {
-        &mut self.0
-    }
-}
-
-impl<F: PrimeField> From<F> for IdentifierPrimeField<F> {
-    fn from(value: F) -> Self {
-        Self(value)
-    }
-}
-
 impl<F: PrimeField> From<&IdentifierPrimeField<F>> for IdentifierPrimeField<F> {
     fn from(value: &IdentifierPrimeField<F>) -> Self {
         *value
@@ -121,56 +85,10 @@ impl<F: PrimeField, P: Primitive<BYTES>, const BYTES: usize> From<&IdentifierPri
 }
 
 #[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    From<&IdentifierResidue<MOD, LIMBS>> for IdentifierPrimeField<F>
-where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-{
-    fn from(value: &IdentifierResidue<MOD, LIMBS>) -> Self {
-        let t = value.0.retrieve();
-        Self(F::reduce(&t))
-    }
-}
-
-impl<F: PrimeField> Mul<&IdentifierPrimeField<F>> for IdentifierPrimeField<F> {
-    type Output = IdentifierPrimeField<F>;
-
-    fn mul(self, rhs: &IdentifierPrimeField<F>) -> Self::Output {
-        Self(self.0 * rhs.0)
-    }
-}
-
-#[cfg(feature = "primitive")]
-impl<F: PrimeField, P: Primitive<BYTES>, const BYTES: usize> Mul<&IdentifierPrimitive<P, BYTES>>
+impl<F: PrimeField + Reduce<Uint<LIMBS>>, const LIMBS: usize> From<&uint::IdentifierUint<LIMBS>>
     for IdentifierPrimeField<F>
-{
-    type Output = IdentifierPrimeField<F>;
-
-    fn mul(self, rhs: &IdentifierPrimitive<P, BYTES>) -> Self::Output {
-        let rhs = IdentifierPrimeField::<F>::from(rhs);
-        Self(self.0 * rhs.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, MOD: ResidueParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierResidue<MOD, LIMBS>> for IdentifierPrimeField<F>
 where
-    bigint::Uint<LIMBS>: ArrayEncoding,
-{
-    type Output = IdentifierPrimeField<F>;
-
-    fn mul(self, rhs: &IdentifierResidue<MOD, LIMBS>) -> Self::Output {
-        let rhs = IdentifierPrimeField::<F>::from(rhs);
-        Self(self.0 * rhs.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, const LIMBS: usize>
-    From<&uint::IdentifierUint<LIMBS>> for IdentifierPrimeField<F>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
+    Uint<LIMBS>: Encoding,
 {
     fn from(value: &uint::IdentifierUint<LIMBS>) -> Self {
         Self(F::reduce(&value.0))
@@ -178,42 +96,25 @@ where
 }
 
 #[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, const LIMBS: usize>
-    Mul<&uint::IdentifierUint<LIMBS>> for IdentifierPrimeField<F>
-where
-    crypto_bigint::Uint<LIMBS>: Encoding,
-{
-    type Output = IdentifierPrimeField<F>;
-
-    fn mul(self, rhs: &uint::IdentifierUint<LIMBS>) -> Self::Output {
-        let rhs = IdentifierPrimeField::<F>::from(rhs);
-        Self(self.0 * rhs.0)
-    }
-}
-
-#[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
+impl<F: PrimeField + Reduce<Uint<LIMBS>>, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
     From<&IdentifierConstMontyResidue<MOD, LIMBS>> for IdentifierPrimeField<F>
 where
-    crypto_bigint::Uint<LIMBS>: Encoding,
+    Uint<LIMBS>: Encoding,
 {
     fn from(value: &IdentifierConstMontyResidue<MOD, LIMBS>) -> Self {
-        let t = value.0.retrieve();
-        Self(F::reduce(&bigint::Uint::from_words(t.to_words())))
+        Self(F::reduce(&value.0.retrieve()))
     }
 }
 
-#[cfg(feature = "bigint")]
-impl<F: PrimeField + Reduce<bigint::Uint<LIMBS>>, MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>
-    Mul<&IdentifierConstMontyResidue<MOD, LIMBS>> for IdentifierPrimeField<F>
+/// Multiplies by any identifier that converts into this field.
+impl<F: PrimeField, I> Mul<&I> for IdentifierPrimeField<F>
 where
-    crypto_bigint::Uint<LIMBS>: Encoding,
+    Self: for<'a> From<&'a I>,
 {
     type Output = IdentifierPrimeField<F>;
 
-    fn mul(self, rhs: &IdentifierConstMontyResidue<MOD, LIMBS>) -> Self::Output {
-        let rhs = IdentifierPrimeField::<F>::from(rhs);
-        Self(self.0 * rhs.0)
+    fn mul(self, rhs: &I) -> Self::Output {
+        Self(self.0 * Self::from(rhs).0)
     }
 }
 
@@ -287,6 +188,7 @@ impl<F: PrimeField> IdentifierPrimeField<F> {
 #[cfg(test)]
 mod tests {
     use super::IdentifierPrimeField;
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{
         Error, IdentifierConstMontyResidue, IdentifierPrimitive, IdentifierResidue, ShareElement,
         ShareIdentifier,
@@ -311,19 +213,10 @@ mod tests {
     #[test]
     fn prime_field_share_element_methods_round_trip() {
         let identifier = IdentifierPrimeField(Scalar::from(11u64));
-        let serialized = identifier.serialize();
-        let serialized_bytes: &[u8] = serialized.as_ref();
-
-        assert_eq!(identifier.to_string(), hex::encode(serialized_bytes));
-        assert_eq!(
-            IdentifierPrimeField::<Scalar>::deserialize(&serialized),
-            Ok(identifier)
-        );
-        assert_eq!(
-            IdentifierPrimeField::<Scalar>::from_slice(serialized_bytes),
-            Ok(identifier)
-        );
-        assert_eq!(identifier.to_vec(), serialized_bytes);
+        let mut bytes = [0u8; 32];
+        bytes[31] = 11;
+        assert_share_identifier_round_trip(&identifier, &bytes);
+        assert_eq!(identifier.to_string(), hex::encode(bytes));
         assert_eq!(
             IdentifierPrimeField::<Scalar>::from_slice(&[1, 2]),
             Err(Error::InvalidShareElement)
@@ -336,8 +229,6 @@ mod tests {
             IdentifierPrimeField::<Scalar>::ONE,
             IdentifierPrimeField::one()
         );
-        assert_eq!(IdentifierPrimeField::<Scalar>::zero().is_zero().to_u8(), 1);
-        assert_eq!(IdentifierPrimeField::<Scalar>::one().is_zero().to_u8(), 0);
     }
 
     #[test]

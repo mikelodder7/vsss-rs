@@ -7,7 +7,7 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
-use crypto_bigint::{BoxedUint, NonZero, RandomBits, Resize};
+use crypto_bigint::{BoxedUint, Limb, NonZero, RandomBits, Resize};
 use ctutils::Choice;
 use rand_core::CryptoRng;
 
@@ -23,6 +23,11 @@ pub type ValueBoxedUint<const BITS: u32> = IdentifierBoxedUint<BITS>;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(transparent)]
 pub struct IdentifierBoxedUint<const BITS: u32>(pub BoxedUint);
+
+impl<const BITS: u32> IdentifierBoxedUint<BITS> {
+    /// Encoded byte length: the precision rounded up to whole limbs.
+    const BYTES: usize = (BITS as usize).div_ceil(Limb::BITS as usize) * Limb::BYTES;
+}
 
 impl<const BITS: u32> Default for IdentifierBoxedUint<BITS> {
     fn default() -> Self {
@@ -76,16 +81,13 @@ impl<const BITS: u32> AsMut<BoxedUint> for IdentifierBoxedUint<BITS> {
 }
 
 impl<const BITS: u32> From<BoxedUint> for IdentifierBoxedUint<BITS> {
+    /// Resizes the value to the identifier's precision.
     fn from(value: BoxedUint) -> Self {
         Self(value.resize_unchecked(BITS))
     }
 }
 
-impl<const BITS: u32> From<IdentifierBoxedUint<BITS>> for BoxedUint {
-    fn from(value: IdentifierBoxedUint<BITS>) -> Self {
-        value.0
-    }
-}
+impl_newtype_into!(impl[const BITS: u32] IdentifierBoxedUint<BITS> => BoxedUint);
 
 impl<const BITS: u32> ShareElement for IdentifierBoxedUint<BITS> {
     type Serialization = Vec<u8>;
@@ -116,8 +118,7 @@ impl<const BITS: u32> ShareElement for IdentifierBoxedUint<BITS> {
     }
 
     fn from_slice(slice: &[u8]) -> VsssResult<Self> {
-        let expected_len = (BoxedUint::zero_with_precision(BITS).bits_precision() / 8) as usize;
-        if slice.len() != expected_len {
+        if slice.len() != Self::BYTES {
             return Err(Error::InvalidShareElement);
         }
         BoxedUint::from_be_slice(slice, BITS)
@@ -142,45 +143,55 @@ impl<const BITS: u32> ShareIdentifier for IdentifierBoxedUint<BITS> {
     }
 }
 
-impl<const BITS: u32> IdentifierBoxedUint<BITS> {
-    /// Identifier with the value 0.
-    pub fn zero_value() -> Self {
-        Self::zero()
-    }
-
-    /// Identifier with the value 1.
-    pub fn one_value() -> Self {
-        Self::one()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::IdentifierBoxedUint;
+    use crate::element::assert_share_identifier_round_trip;
     use crate::{Error, ShareElement, ShareIdentifier};
     use crypto_bigint::{BoxedUint, Resize};
+    use std::string::ToString;
 
     type Identifier = IdentifierBoxedUint<128>;
+
+    /// The encoded length rule, for comparison against `BoxedUint` itself.
+    fn bits_to_bytes(bits: u32) -> usize {
+        (bits as usize).div_ceil(crypto_bigint::Limb::BITS as usize) * crypto_bigint::Limb::BYTES
+    }
 
     #[test]
     fn boxed_uint_identifier_share_element_methods_round_trip() {
         let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9];
         let identifier = Identifier::from_slice(&bytes).unwrap();
-        let serialized = identifier.serialize();
-
-        assert_eq!(serialized, bytes);
-        assert_eq!(Identifier::deserialize(&serialized), Ok(identifier.clone()));
-        assert_eq!(identifier.to_vec(), bytes);
+        assert_share_identifier_round_trip(&identifier, &bytes);
+        assert_eq!(identifier.to_string(), "00000000000000000000000000000009");
         assert_eq!(
             Identifier::from_slice(&[1, 2]),
             Err(Error::InvalidShareElement)
         );
-        assert_eq!(Identifier::default(), Identifier::zero());
-        assert_eq!(Identifier::zero().is_zero().to_u8(), 1);
-        assert_eq!(Identifier::one().is_zero().to_u8(), 0);
 
         let inner: BoxedUint = identifier.clone().into();
         assert_eq!(Identifier::from(inner), identifier);
+    }
+
+    #[test]
+    fn encoded_length_matches_the_limb_rounded_precision() {
+        assert_eq!(Identifier::BYTES, 16);
+        assert_eq!(IdentifierBoxedUint::<1>::BYTES, 8);
+        assert_eq!(IdentifierBoxedUint::<65>::BYTES, 16);
+        assert_eq!(
+            IdentifierBoxedUint::<65>::zero().serialize().len(),
+            IdentifierBoxedUint::<65>::BYTES
+        );
+        assert_eq!(
+            IdentifierBoxedUint::<65>::from_slice(&[0u8; 9]),
+            Err(Error::InvalidShareElement)
+        );
+        for bits in [1u32, 64, 65, 128, 256, 1000] {
+            assert_eq!(
+                bits_to_bytes(bits),
+                (BoxedUint::zero_with_precision(bits).bits_precision() / 8) as usize
+            );
+        }
     }
 
     #[test]
@@ -193,6 +204,7 @@ mod tests {
         identifier.inc(&Identifier::one());
         assert_eq!(*identifier, BoxedUint::from(3u8).resize(128));
         assert_eq!(Identifier::one().invert(), Ok(Identifier::one()));
+        assert_eq!(Identifier::zero().invert(), Err(Error::InvalidShareElement));
     }
 
     #[cfg(feature = "zeroize")]

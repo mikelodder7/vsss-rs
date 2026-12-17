@@ -22,15 +22,25 @@ impl<T: Zeroize> ShareZeroize for T {}
 #[cfg(not(feature = "zeroize"))]
 impl<T> ShareZeroize for T {}
 
+/// The value half of a share: a share element that can be built from, and
+/// scaled by, the share's identifier `I`.
+pub trait ShareValue<I>:
+    ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = Self>
+{
+}
+
+impl<I, V> ShareValue<I> for V where
+    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>
+{
+}
+
 /// A share.
 pub trait Share: Sized + Debug + Eq + PartialEq + Clone + Default + ShareZeroize {
     /// The identifier type for the share.
     type Identifier: ShareIdentifier;
 
     /// The value type for the share.
-    type Value: ShareElement
-        + for<'a> From<&'a Self::Identifier>
-        + for<'a> Mul<&'a Self::Identifier, Output = Self::Value>;
+    type Value: ShareValue<Self::Identifier>;
 
     /// Create a new share with a given value
     fn with_identifier_and_value(identifier: Self::Identifier, value: Self::Value) -> Self;
@@ -47,7 +57,7 @@ pub trait Share: Sized + Debug + Eq + PartialEq + Clone + Default + ShareZeroize
 impl<I, V> Share for (I, V)
 where
     I: ShareIdentifier,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    V: ShareValue<I>,
 {
     type Identifier = I;
     type Value = V;
@@ -79,7 +89,7 @@ where
 pub struct DefaultShare<I, V>
 where
     I: ShareIdentifier,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    V: ShareValue<I>,
 {
     /// The share identifier
     #[cfg_attr(feature = "serde", serde(bound(serialize = "I: serde::Serialize")))]
@@ -100,14 +110,14 @@ where
 impl<I, V> Copy for DefaultShare<I, V>
 where
     I: ShareIdentifier + Copy,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V> + Copy,
+    V: ShareValue<I> + Copy,
 {
 }
 
 impl<I, V> Ord for DefaultShare<I, V>
 where
-    I: ShareIdentifier + Ord + PartialOrd,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    I: ShareIdentifier + Ord,
+    V: ShareValue<I>,
 {
     fn cmp(&self, other: &Self) -> Ordering {
         self.identifier.cmp(&other.identifier)
@@ -116,8 +126,8 @@ where
 
 impl<I, V> PartialOrd for DefaultShare<I, V>
 where
-    I: ShareIdentifier + Ord + PartialOrd,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    I: ShareIdentifier + Ord,
+    V: ShareValue<I>,
 {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
@@ -127,7 +137,7 @@ where
 impl<I, V> Hash for DefaultShare<I, V>
 where
     I: ShareIdentifier + Hash,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    V: ShareValue<I>,
 {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.identifier.hash(state);
@@ -138,7 +148,7 @@ where
 impl<I, V> Zeroize for DefaultShare<I, V>
 where
     I: ShareIdentifier + Zeroize,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V> + Zeroize,
+    V: ShareValue<I> + Zeroize,
 {
     fn zeroize(&mut self) {
         self.identifier.zeroize();
@@ -150,7 +160,7 @@ where
 impl<I, V> ZeroizeOnDrop for DefaultShare<I, V>
 where
     I: ShareIdentifier + ZeroizeOnDrop,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V> + ZeroizeOnDrop,
+    V: ShareValue<I> + ZeroizeOnDrop,
 {
 }
 
@@ -195,7 +205,7 @@ impl<G: Group + GroupEncoding + Default>
 impl<I, V> Share for DefaultShare<I, V>
 where
     I: ShareIdentifier,
-    V: ShareElement + for<'a> From<&'a I> + for<'a> Mul<&'a I, Output = V>,
+    V: ShareValue<I>,
 {
     type Identifier = I;
     type Value = V;

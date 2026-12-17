@@ -190,7 +190,6 @@ pub(crate) mod tests;
 mod element;
 mod error;
 pub mod feldman;
-mod fixed_array;
 mod gf16;
 mod gf256;
 #[cfg(feature = "hash-commitment")]
@@ -204,8 +203,6 @@ pub mod pi_la;
 mod polynomial;
 #[cfg(feature = "primitive")]
 mod primitive;
-#[cfg(feature = "bigint")]
-mod saturating;
 #[cfg(feature = "lattice-pvss")]
 mod secret;
 #[cfg(all(feature = "serde", feature = "alloc"))]
@@ -220,7 +217,6 @@ use shamir::check_params;
 pub use element::*;
 pub use error::*;
 pub use feldman::Feldman;
-pub use fixed_array::*;
 pub use gf16::*;
 pub use gf256::*;
 #[cfg(feature = "hash-commitment")]
@@ -230,12 +226,11 @@ pub use pedersen::{Pedersen, PedersenResult};
 pub use polynomial::*;
 #[cfg(feature = "primitive")]
 pub use primitive::*;
-#[cfg(feature = "bigint")]
-pub use saturating::*;
 pub use set::*;
 pub use shamir::Shamir;
 pub use share::*;
-pub use util::*;
+#[cfg(feature = "stream")]
+pub(crate) use util::collect_stream_exact;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use pedersen::StdPedersenResult;
@@ -248,7 +243,9 @@ use elliptic_curve::Group;
 pub use ctutils;
 pub use subtle;
 
+#[cfg(feature = "primitive")]
 pub(crate) const USIZE_BYTES: usize = size_of::<usize>();
+#[cfg(feature = "primitive")]
 pub(crate) const ISIZE_BYTES: usize = size_of::<isize>();
 
 /// A share whose identifier and value are elements of the same prime field.
