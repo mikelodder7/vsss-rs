@@ -10,6 +10,8 @@ use crate::shamir::{
     create_shares_with_participant_generators, create_shares_with_participant_ids_iter,
 };
 use crate::*;
+#[cfg(feature = "stream")]
+use core::future::Future;
 use core::{
     marker::PhantomData,
     ops::{Add, Sub},
@@ -23,7 +25,6 @@ use rand_core::CryptoRng;
 
 /// A secret sharing scheme that uses Feldman commitments as verifiers.
 /// See [FeldmanVSS](https://www.cs.umd.edu/~gasarch/TOPICS/secretsharing/feldmanVSS.pdf).
-#[allow(async_fn_in_trait)]
 pub trait Feldman<S, V>: Shamir<S>
 where
     S: Share,
@@ -141,31 +142,34 @@ where
     /// Exactly `limit` identifiers are consumed. Returns
     /// [`Error::NotEnoughShareIdentifiers`] if the stream ends early.
     #[cfg(feature = "stream")]
-    async fn split_secret_with_participant_ids_stream_and_verifiers(
+    fn split_secret_with_participant_ids_stream_and_verifiers(
         threshold: usize,
         limit: usize,
         secret: &S::Value,
         generator: Option<V>,
         rng: impl CryptoRng,
         participant_ids: impl futures_core::Stream<Item = S::Identifier>,
-    ) -> VsssResult<(Self::ShareSet, Self::VerifierSet)> {
-        check_params(threshold, limit)?;
-        let generator = generator.unwrap_or_else(V::one);
-        if generator.is_zero().into() {
-            return Err(Error::InvalidGenerator(
-                "Generator cannot be the identity element",
-            ));
+    ) -> impl Future<Output = VsssResult<(Self::ShareSet, Self::VerifierSet)>> {
+        async move {
+            check_params(threshold, limit)?;
+            let generator = generator.unwrap_or_else(V::one);
+            if generator.is_zero().into() {
+                return Err(Error::InvalidGenerator(
+                    "Generator cannot be the identity element",
+                ));
+            }
+            let participant_ids =
+                collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers)
+                    .await?;
+            Self::split_secret_with_participant_ids_iter_and_verifiers(
+                threshold,
+                limit,
+                secret,
+                Some(generator),
+                rng,
+                participant_ids,
+            )
         }
-        let participant_ids =
-            collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers).await?;
-        Self::split_secret_with_participant_ids_iter_and_verifiers(
-            threshold,
-            limit,
-            secret,
-            Some(generator),
-            rng,
-            participant_ids,
-        )
     }
 
     /// Create shares from a secret and participant identifiers.
@@ -212,6 +216,7 @@ where
 /// A default Feldman implementation using [`GenericArray`].
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound = ""))]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub struct GenericArrayFeldmanVsss<S, V, THRESHOLD, SHARES>
 where
@@ -223,6 +228,7 @@ where
     Sub1<Add1<THRESHOLD>>: ArrayLength,
 {
     /// Marker for the share type
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub marker: PhantomData<(S, V, Add1<THRESHOLD>, SHARES)>,
 }
 
@@ -254,6 +260,7 @@ where
 /// A default Feldman implementation using [`Array`].
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(bound = ""))]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub struct HybridArrayFeldmanVsss<S, V, THRESHOLD, SHARES>
 where
@@ -265,6 +272,7 @@ where
     Sub1<Add1<THRESHOLD>>: ArraySize,
 {
     /// Marker for the share type
+    #[cfg_attr(feature = "serde", serde(skip))]
     pub marker: PhantomData<(S, V, Add1<THRESHOLD>, SHARES)>,
 }
 
@@ -684,5 +692,27 @@ mod tests {
         for share in &shares {
             verifiers.verify_share(share).unwrap();
         }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn feldman_markers_serde_round_trip() {
+        use crate::tests::utils::assert_serde_round_trip_by;
+        use core::marker::PhantomData;
+        // The markers carry no data and no `PartialEq`; decoding without
+        // error in every format is the whole contract. The skipped marker
+        // field keeps TOML, which has no unit type, working.
+        assert_serde_round_trip_by(
+            &GenericArrayFeldmanVsss::<TestShare, TestVerifier, GenericU2, GenericU3> {
+                marker: PhantomData,
+            },
+            |_, _| {},
+        );
+        assert_serde_round_trip_by(
+            &HybridArrayFeldmanVsss::<TestShare, TestVerifier, HybridU2, HybridU3> {
+                marker: PhantomData,
+            },
+            |_, _| {},
+        );
     }
 }

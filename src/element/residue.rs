@@ -15,6 +15,13 @@ pub type ValueResidue<MOD, const LIMBS: usize> = IdentifierResidue<MOD, LIMBS>;
 /// A share identifier represented as a residue modulo a modulus known at compile time.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "Residue<MOD, LIMBS>: serde::Serialize",
+        deserialize = "Residue<MOD, LIMBS>: serde::Deserialize<'de>"
+    ))
+)]
 #[repr(transparent)]
 pub struct IdentifierResidue<MOD: ResidueParams<LIMBS>, const LIMBS: usize>(
     pub Residue<MOD, LIMBS>,
@@ -301,5 +308,13 @@ mod tests {
             TestResidue::zero().invert(),
             Err(Error::InvalidShareElement)
         );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn residue_identifier_serde_round_trips() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&residue(3));
+        assert_serde_round_trip(&residue(12));
     }
 }

@@ -84,16 +84,4 @@ fn share_binary_serde() {
     assert!(res.is_ok());
     let sk4 = res.unwrap();
     assert_eq!(sk, sk4);
-
-    let mut buffer = Vec::with_capacity(86);
-    let res = ciborium::into_writer(&sk, &mut buffer);
-    assert!(res.is_ok());
-    println!("buffer.len(): {}", buffer.len());
-    let res = ciborium::from_reader::<
-        DefaultShare<IdentifierPrimeField<Scalar>, IdentifierPrimeField<Scalar>>,
-        _,
-    >(&buffer[..]);
-    assert!(res.is_ok());
-    let sk5 = res.unwrap();
-    assert_eq!(sk, sk5);
 }

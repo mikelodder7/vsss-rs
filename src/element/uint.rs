@@ -5,7 +5,7 @@ use core::{
     fmt::{self, Display, Formatter},
     ops::{Deref, DerefMut},
 };
-use crypto_bigint::{Encoding, Random, Uint};
+use crypto_bigint::{Encoding, NonZero, Random, Uint};
 use ctutils::Choice;
 use rand_core::CryptoRng;
 
@@ -150,8 +150,8 @@ where
     }
 
     fn invert(&self) -> VsssResult<Self> {
-        let r = Uint::<LIMBS>::ONE / self.0;
-        Ok(Self(r))
+        let denominator = NonZero::new(self.0).ok_or(Error::InvalidShareElement)?;
+        Ok(Self(Uint::<LIMBS>::ONE / denominator))
     }
 }
 
@@ -233,5 +233,15 @@ mod tests {
             IdentifierUint::<1>::one().invert(),
             Ok(IdentifierUint::<1>::one())
         );
+    }
+
+    #[test]
+    fn zero_identifier_inverse_is_an_error_not_a_panic() {
+        assert_eq!(
+            IdentifierUint::<4>::zero().invert(),
+            Err(Error::InvalidShareElement)
+        );
+        let two = IdentifierUint::<4>(Uint::from_u64(2));
+        assert!(two.invert().is_ok());
     }
 }

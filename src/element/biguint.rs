@@ -14,11 +14,27 @@ use rand_core::CryptoRng;
 use std::{boxed::Box, vec::Vec};
 
 /// A share identifier represented as a big unsigned number
+///
+/// With `serde`, it encodes as its big-endian bytes: hex in human-readable
+/// formats and raw bytes in binary formats.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 #[repr(transparent)]
 pub struct IdentifierBigUint(pub BigUint);
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for IdentifierBigUint {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_hex::serialize(&self.0.to_bytes_be(), serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for IdentifierBigUint {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes: Vec<u8> = serde_hex::deserialize(deserializer)?;
+        Ok(Self::from(bytes.as_slice()))
+    }
+}
 
 #[cfg(feature = "zeroize")]
 impl zeroize::Zeroize for IdentifierBigUint {
@@ -213,6 +229,22 @@ mod tests {
             IdentifierBigUint(BigUint::zero()).invert(),
             Err(Error::InvalidShareElement)
         );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serde_uses_big_endian_hex_or_raw_bytes() {
+        use crate::tests::utils::assert_serde_round_trip;
+        let id = IdentifierBigUint(BigUint::from(0x0102_0304_0506_0708_090au128));
+        assert_serde_round_trip(&id);
+        assert_serde_round_trip(&IdentifierBigUint::zero());
+        assert_eq!(
+            serde_json::to_string(&id).unwrap(),
+            r#""0102030405060708090a""#
+        );
+        let raw = postcard::to_stdvec(&id).unwrap();
+        assert_eq!(raw[0] as usize, id.to_vec().len());
+        assert_eq!(&raw[1..], id.to_vec().as_slice());
     }
 
     #[cfg(feature = "zeroize")]

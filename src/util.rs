@@ -3,7 +3,7 @@
     SPDX-License-Identifier: Apache-2.0
 */
 
-#[cfg(feature = "stream")]
+#[cfg(any(feature = "alloc", feature = "std"))]
 use crate::{Error, Vec, VsssResult};
 use ctutils::{Choice, CtEq};
 #[cfg(feature = "stream")]
@@ -24,6 +24,23 @@ pub(crate) async fn collect_stream_exact<T>(
         items.push(item);
     }
     Ok(items)
+}
+
+/// Checks the shape of byte shares before combining them: at least two
+/// shares, each at least two bytes (an identifier byte plus one value byte),
+/// all the same length.
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub(crate) fn are_shares_valid(shares: &[Vec<u8>]) -> VsssResult<()> {
+    let [first, rest @ ..] = shares else {
+        return Err(Error::SharingMinThreshold);
+    };
+    if rest.is_empty() {
+        return Err(Error::SharingMinThreshold);
+    }
+    if first.len() < 2 || rest.iter().any(|share| share.len() != first.len()) {
+        return Err(Error::InvalidShare);
+    }
+    Ok(())
 }
 
 /// Uniform non-zero sample in `1..=modulus` from a 32-bit RNG word.
@@ -126,6 +143,27 @@ impl_ct_is_zero_for_integers!(u128, i128);
 #[cfg(test)]
 mod tests {
     use super::{CtIsNotZero, CtIsZero, field_bounded_add, or_bytes, uniform_nonzero_u8};
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn are_shares_valid_checks_count_and_lengths() {
+        use super::are_shares_valid;
+        use crate::Error;
+        assert_eq!(are_shares_valid(&[]), Err(Error::SharingMinThreshold));
+        assert_eq!(
+            are_shares_valid(&[vec![1, 2]]),
+            Err(Error::SharingMinThreshold)
+        );
+        assert_eq!(
+            are_shares_valid(&[vec![1], vec![2]]),
+            Err(Error::InvalidShare)
+        );
+        assert_eq!(
+            are_shares_valid(&[vec![1, 2], vec![2, 3, 4]]),
+            Err(Error::InvalidShare)
+        );
+        assert_eq!(are_shares_valid(&[vec![1, 2], vec![2, 3]]), Ok(()));
+    }
 
     #[test]
     fn uniform_nonzero_u8_maps_into_one_through_modulus() {

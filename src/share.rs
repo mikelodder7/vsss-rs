@@ -287,4 +287,25 @@ mod tests {
         assert_eq!(named.identifier().0, Scalar::from(9u64));
         assert_eq!(named.value().0, point);
     }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn default_shares_serde_round_trip() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&PrimeFieldShare::<Scalar>::with_identifier_and_value(
+            IdentifierPrimeField(Scalar::from(1u64)),
+            IdentifierPrimeField(Scalar::from(2u64)),
+        ));
+        assert_serde_round_trip(&GroupShare::<ProjectivePoint>::with_identifier_and_value(
+            IdentifierPrimeField(Scalar::from(3u64)),
+            ValueGroup(ProjectivePoint::GENERATOR),
+        ));
+        // `prime_field.rs` and `uint.rs` have no serde tests of their own,
+        // so their element types are covered here.
+        assert_serde_round_trip(&IdentifierPrimeField(Scalar::from(5u64)));
+        #[cfg(feature = "bigint")]
+        assert_serde_round_trip(&crate::uint::IdentifierUint::<4>(
+            crypto_bigint::U256::from(6u64),
+        ));
+    }
 }

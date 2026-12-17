@@ -4,7 +4,6 @@ categories = ["cryptography", "algorithms"]
 description = "Verifiable Secret Sharing Schemes for splitting, combining, and verifying secret shares"
 documentation = "https://docs.rs/vsss-rs"
 edition = "2024"
-homepage = "https://github.com/mikelodder7/vsss-rs"
 keywords = ["crypto", "sharing", "secret", "verifiable"]
 license = "Apache-2.0 OR MIT"
 name = "vsss-rs"
@@ -13,52 +12,51 @@ repository = "https://github.com/mikelodder7/vsss-rs"
 version = "7.0.0-rc.0"
 
 [features]
-default = ["bigint", "curve-serde", "primitive", "random-participant-ids", "std", "zeroize"]
 alloc = ["rand/alloc", "serde?/alloc", "crypto-bigint?/alloc", "hex?/alloc", "elliptic-curve-tools?/alloc"]
 bigint = ["dep:crypto-bigint", "crypto-bigint/hybrid-array", "crypto-bigint/subtle", "dep:num-bigint", "dep:num-traits"]
 curve = ["dep:elliptic-curve"]
 curve-serde = ["curve", "serde", "dep:elliptic-curve-tools", "elliptic-curve/serde", "elliptic-curve-tools/alloc", "elliptic-curve-tools/serde"]
+default = ["bigint", "curve-serde", "primitive", "random-participant-ids", "std", "zeroize"]
+hash-commitment = ["alloc", "dep:digest"]
+# Experimental and unaudited: ~110-bit classical security (below 128).
+lattice-pvss = ["std", "bigint", "pi-la"]
+legacy-curve-tests = []
+pi-la = ["alloc", "curve", "hash-commitment"]
 primitive = ["dep:num-traits"]
 random-participant-ids = ["dep:sha3", "dep:shake"]
-serde = ["dep:serde", "crypto-bigint?/serde", "num-bigint?/serde", "generic-array/serde", "hybrid-array/serde"]
+serde = ["dep:hex", "dep:serde", "crypto-bigint?/serde", "generic-array/serde", "hybrid-array/serde"]
 std = ["alloc", "num-bigint?/std", "num-traits?/std", "rand/std", "hex/std", "serde?/std", "elliptic-curve?/std", "elliptic-curve-tools?/std"]
 stream = ["alloc", "dep:futures-core"]
 zeroize = ["crypto-bigint?/zeroize", "dep:zeroize"]
-legacy-curve-tests = []
-hash-commitment = ["alloc", "dep:digest"]
-pi-la = ["alloc", "curve", "hash-commitment"]
-# Experimental and unaudited: ~110-bit classical security (below 128).
-lattice-pvss = ["std", "bigint", "pi-la"]
 
 [dependencies]
 crypto-bigint = { version = "0.7.11", optional = true }
+ctutils = { version = "0.4.8", default-features = false, features = ["subtle"] }
 digest = { version = "0.11", default-features = false, optional = true }
 elliptic-curve = { version = "0.14.0", default-features = false, features = ["arithmetic"], optional = true }
 elliptic-curve-tools = { version = "0.3.0", default-features = false, optional = true }
 ff = { version = "0.14", default-features = false }
 futures-core = { version = "0.3", default-features = false, optional = true }
 generic-array = "1.4"
+hex = { version = "0.4", default-features = false, optional = true }
 hybrid-array = "0.4.13"
 num-bigint = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
-hex = { version = "0.4", default-features = false, optional = true }
 rand_core = { version = "0.10", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
-subtle = { version = "2.6" }
 sha3 = { version = "0.12", default-features = false, optional = true }
 shake = { version = "0.1", default-features = false, optional = true }
-zeroize = { version = "1", features = ["zeroize_derive"], optional = true }
+subtle = { version = "2.6" }
 thiserror = { version = "2", default-features = false }
-ctutils = { version = "0.4.8", default-features = false, features = ["subtle"] }
+zeroize = { version = "1", features = ["zeroize_derive"], optional = true }
 
 [dev-dependencies]
 bls12_381_plus = { version = "0.10", features = ["expose-fields"] }
-ciborium = "0.2.2"
 curve25519-dalek = { version = "5.0.0", features = ["digest", "group"] }
 ed25519-dalek = "3.0.0"
 ed448-goldilocks-plus = "0.18.0"
-hex = "0.4"
 hash2curve = "0.14"
+hex = "0.4"
 k256 = { version = "0.14.0", features = ["arithmetic"] }
 p256 = { version = "0.14.0", features = ["arithmetic"] }
 postcard = { version = "1.0", default-features = false, features = ["use-std"] }
@@ -70,8 +68,8 @@ serde_bare = "0.5"
 serde_cbor_2 = "0.13"
 serde_json = "1.0"
 sha2 = "0.11"
-x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 toml = "1"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 yaml_serde = "0.10"
 
 [package.metadata.cargo-udeps.ignore]

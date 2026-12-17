@@ -203,4 +203,12 @@ mod tests {
         identifier.zeroize();
         assert_eq!(identifier, Identifier::zero());
     }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn boxed_uint_identifier_serde_round_trips() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&Identifier::one());
+        assert_serde_round_trip(&Identifier::from_slice(&[0xab; 16]).unwrap());
+    }
 }

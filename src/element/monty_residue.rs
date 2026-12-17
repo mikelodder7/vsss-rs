@@ -42,6 +42,13 @@ pub type ValueConstMontyResidue<MOD, const LIMBS: usize> = IdentifierConstMontyR
 /// (crypto-bigint 0.7 [`ConstMontyForm`]).
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "ConstMontyForm<MOD, LIMBS>: serde::Serialize",
+        deserialize = "ConstMontyForm<MOD, LIMBS>: serde::Deserialize<'de>"
+    ))
+)]
 #[repr(transparent)]
 pub struct IdentifierConstMontyResidue<MOD: ConstMontyParams<LIMBS>, const LIMBS: usize>(
     pub ConstMontyForm<MOD, LIMBS>,
@@ -563,5 +570,13 @@ mod tests {
         let random = IdentifierMontyResidue::random_with_params(&mut rng, params);
         assert!(random.0.retrieve() < U64::from(13u64));
         assert_eq!(random.params().modulus(), params.modulus());
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn const_monty_identifier_serde_round_trips() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&const_id(3));
+        assert_serde_round_trip(&const_id(12));
     }
 }

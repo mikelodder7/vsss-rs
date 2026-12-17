@@ -143,10 +143,7 @@ impl<P: Primitive<BYTES>, const BYTES: usize> ShareElement for IdentifierPrimiti
     }
 
     fn from_slice(slice: &[u8]) -> VsssResult<Self> {
-        if slice.len() != BYTES {
-            return Err(Error::InvalidShareElement);
-        }
-        let repr: [u8; BYTES] = slice.try_into().unwrap();
+        let repr: [u8; BYTES] = slice.try_into().map_err(|_| Error::InvalidShareElement)?;
         Ok(Self(P::from_fixed_array(&repr)))
     }
 
@@ -363,6 +360,17 @@ mod tests {
         {
             assert_serde_round_trip(&IdentifierU128::from(6));
             assert_serde_round_trip(&IdentifierI128::from(-6));
+        }
+    }
+
+    #[test]
+    fn from_slice_rejects_every_wrong_length() {
+        for len in [0usize, 1, 3, 4, 8] {
+            let bytes = std::vec![0u8; len];
+            assert_eq!(
+                IdentifierU16::from_slice(&bytes),
+                Err(Error::InvalidShareElement)
+            );
         }
     }
 }

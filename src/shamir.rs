@@ -5,12 +5,13 @@
 //! Secret splitting for Shamir's secret sharing scheme and combination methods
 //! for field and group elements.
 use super::*;
+#[cfg(feature = "stream")]
+use core::future::Future;
 use generic_array::{ArrayLength, GenericArray};
 use hybrid_array::{Array, ArraySize};
 use rand_core::CryptoRng;
 
 /// A polynomial that can create secret shares.
-#[allow(async_fn_in_trait)]
 pub trait Shamir<S>
 where
     S: Share,
@@ -126,17 +127,26 @@ where
     /// Exactly `limit` identifiers are consumed. Returns
     /// [`Error::NotEnoughShareIdentifiers`] if the stream ends early.
     #[cfg(feature = "stream")]
-    async fn split_secret_with_participant_ids_stream(
+    fn split_secret_with_participant_ids_stream(
         threshold: usize,
         limit: usize,
         secret: &S::Value,
         rng: impl CryptoRng,
         participant_ids: impl futures_core::Stream<Item = S::Identifier>,
-    ) -> VsssResult<Self::ShareSet> {
-        check_params(threshold, limit)?;
-        let participant_ids =
-            collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers).await?;
-        Self::split_secret_with_participant_ids_iter(threshold, limit, secret, rng, participant_ids)
+    ) -> impl Future<Output = VsssResult<Self::ShareSet>> {
+        async move {
+            check_params(threshold, limit)?;
+            let participant_ids =
+                collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers)
+                    .await?;
+            Self::split_secret_with_participant_ids_iter(
+                threshold,
+                limit,
+                secret,
+                rng,
+                participant_ids,
+            )
+        }
     }
 
     /// Create shares from a secret and participant identifiers.
@@ -170,24 +180,26 @@ where
     /// Exactly `out.len()` identifiers are consumed. Returns
     /// [`Error::NotEnoughShareIdentifiers`] if the stream ends early.
     #[cfg(feature = "stream")]
-    async fn split_secret_with_participant_ids_stream_in_place(
+    fn split_secret_with_participant_ids_stream_in_place(
         threshold: usize,
         secret: &S::Value,
         rng: impl CryptoRng,
         participant_ids: impl futures_core::Stream<Item = S::Identifier>,
         out: &mut [S],
-    ) -> VsssResult<()> {
-        check_params(threshold, out.len())?;
-        let participant_ids =
-            collect_stream_exact(out.len(), participant_ids, Error::NotEnoughShareIdentifiers)
-                .await?;
-        Self::split_secret_with_participant_ids_iter_in_place(
-            threshold,
-            secret,
-            rng,
-            participant_ids,
-            out,
-        )
+    ) -> impl Future<Output = VsssResult<()>> {
+        async move {
+            check_params(threshold, out.len())?;
+            let participant_ids =
+                collect_stream_exact(out.len(), participant_ids, Error::NotEnoughShareIdentifiers)
+                    .await?;
+            Self::split_secret_with_participant_ids_iter_in_place(
+                threshold,
+                secret,
+                rng,
+                participant_ids,
+                out,
+            )
+        }
     }
 
     /// Create shares from a secret and participant identifiers, writing into `out`.

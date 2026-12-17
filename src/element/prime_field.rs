@@ -46,22 +46,22 @@ impl<F: PrimeField> Hash for IdentifierPrimeField<F> {
     }
 }
 
-#[allow(clippy::non_canonical_partial_ord_impl)]
 impl<F: PrimeField + IsHigh> PartialOrd for IdentifierPrimeField<F> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        match (self.0.is_high().unwrap_u8(), other.0.is_high().unwrap_u8()) {
-            (1, 1) => Some(other.0.to_repr().as_ref().cmp(self.0.to_repr().as_ref())),
-            (0, 0) => Some(self.0.to_repr().as_ref().cmp(other.0.to_repr().as_ref())),
-            (1, 0) => Some(Ordering::Less),
-            (0, 1) => Some(Ordering::Greater),
-            (_, _) => None,
-        }
+        Some(self.cmp(other))
     }
 }
 
 impl<F: PrimeField + IsHigh> Ord for IdentifierPrimeField<F> {
+    /// High elements (above the field midpoint) sort before low ones; within
+    /// each half the canonical representations are compared bytewise.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.partial_cmp(other).expect("invalid share identifier")
+        match (bool::from(self.0.is_high()), bool::from(other.0.is_high())) {
+            (true, true) => other.0.to_repr().as_ref().cmp(self.0.to_repr().as_ref()),
+            (false, false) => self.0.to_repr().as_ref().cmp(other.0.to_repr().as_ref()),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        }
     }
 }
 
@@ -107,20 +107,15 @@ impl<F: PrimeField> From<&IdentifierPrimeField<F>> for IdentifierPrimeField<F> {
 impl<F: PrimeField, P: Primitive<BYTES>, const BYTES: usize> From<&IdentifierPrimitive<P, BYTES>>
     for IdentifierPrimeField<F>
 {
+    /// Embeds the integer into the field: non-negative values map to
+    /// themselves, negative values `-n` map to `p - n`.
     fn from(value: &IdentifierPrimitive<P, BYTES>) -> Self {
-        #[cfg(target_pointer_width = "64")]
-        {
-            if BYTES * 8 <= 64 {
-                Self(F::from(value.0.to_u64().expect("invalid share identifier")))
-            } else {
-                Self(F::from_u128(
-                    value.0.to_u128().expect("invalid share identifier"),
-                ))
-            }
-        }
-        #[cfg(target_pointer_width = "32")]
-        {
-            Self(F::from(value.0.to_u64().expect("invalid share identifier")))
+        match (value.0.to_u128(), value.0.to_i128()) {
+            (Some(magnitude), _) => Self(F::from_u128(magnitude)),
+            (None, Some(negative)) => Self(-F::from_u128(negative.unsigned_abs())),
+            // Every primitive integer fits in u128 or i128, so this arm is
+            // unreachable; zero keeps the conversion total.
+            (None, None) => Self(F::ZERO),
         }
     }
 }
@@ -178,12 +173,7 @@ where
     crypto_bigint::Uint<LIMBS>: Encoding,
 {
     fn from(value: &uint::IdentifierUint<LIMBS>) -> Self {
-        if LIMBS * 8 != F::Repr::default().as_ref().len() {
-            panic!(
-                "cannot convert from IdentifierUint to IdentifierPrimeField with different limb size"
-            );
-        }
-        Self(F::reduce(&bigint::Uint::from_words(value.0.to_words())))
+        Self(F::reduce(&value.0))
     }
 }
 
@@ -425,5 +415,55 @@ mod tests {
         let mut identifier = IdentifierPrimeField(Scalar::from(42u64));
         identifier.zeroize();
         assert_eq!(identifier, IdentifierPrimeField::zero());
+    }
+
+    #[test]
+    fn ordering_is_total_and_consistent_between_cmp_and_partial_cmp() {
+        use core::cmp::Ordering;
+        let low = IdentifierPrimeField(Scalar::from(2u64));
+        let high = IdentifierPrimeField(-Scalar::from(2u64));
+        let one = IdentifierPrimeField(Scalar::ONE);
+        for a in [low, high, one] {
+            for b in [low, high, one] {
+                assert_eq!(a.partial_cmp(&b), Some(a.cmp(&b)));
+                assert_eq!(a.cmp(&b), b.cmp(&a).reverse());
+            }
+        }
+        assert_eq!(one.cmp(&low), Ordering::Less);
+        assert_eq!(high.cmp(&low), Ordering::Less);
+        assert_eq!(high.cmp(&high), Ordering::Equal);
+    }
+
+    #[test]
+    fn negative_primitives_embed_as_field_negation() {
+        use elliptic_curve::PrimeField;
+        assert_eq!(
+            IdentifierPrimeField::<Scalar>::from(&IdentifierPrimitive(-3i8)),
+            IdentifierPrimeField(-Scalar::from(3u64))
+        );
+        assert_eq!(
+            IdentifierPrimeField::<Scalar>::from(&IdentifierPrimitive(i64::MIN)),
+            IdentifierPrimeField(-Scalar::from_u128(1u128 << 63))
+        );
+        assert_eq!(
+            IdentifierPrimeField::<Scalar>::from(&IdentifierPrimitive(u128::MAX)),
+            IdentifierPrimeField(Scalar::from_u128(u128::MAX))
+        );
+    }
+
+    #[test]
+    fn wide_uint_identifiers_reduce_instead_of_panicking() {
+        use super::super::uint::IdentifierUint;
+        use crypto_bigint::U512;
+        use elliptic_curve::Field;
+        let wide = IdentifierUint::<8>(U512::from_u64(7).shl(300));
+        let narrow = IdentifierUint::<4>(CryptoU256::from_u64(7));
+        assert_eq!(
+            IdentifierPrimeField::<Scalar>::from(&narrow),
+            IdentifierPrimeField(Scalar::from(7u64))
+        );
+        let reduced = IdentifierPrimeField::<Scalar>::from(&wide);
+        let expected = IdentifierPrimeField(Scalar::from(7u64) * Scalar::from(2u64).pow([300u64]));
+        assert_eq!(reduced, expected);
     }
 }

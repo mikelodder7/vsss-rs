@@ -35,8 +35,6 @@ pub const HASH_OPENING_BYTES: usize = 32;
 /// A hash commitment: the opaque digest of a domain tag, a message, and
 /// randomness.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "Vec<u8>"))]
 pub struct HashCommitment(Vec<u8>);
 
 /// The random opening of a [`HashCommitment`] made by
@@ -45,7 +43,9 @@ pub struct HashCommitment(Vec<u8>);
 #[derive(Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "zeroize", derive(zeroize::Zeroize, zeroize::ZeroizeOnDrop))]
-pub struct HashOpening([u8; HASH_OPENING_BYTES]);
+pub struct HashOpening(
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_hex"))] [u8; HASH_OPENING_BYTES],
+);
 
 impl HashCommitment {
     /// Commit to `message` under `domain` with fresh randomness from `rng`.
@@ -160,6 +160,22 @@ impl TryFrom<Vec<u8>> for HashCommitment {
         } else {
             Ok(Self(bytes))
         }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for HashCommitment {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_hex::serialize(&self.0, serializer)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for HashCommitment {
+    /// Applies the same non-empty check as [`HashCommitment::from_bytes`].
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes: Vec<u8> = serde_hex::deserialize(deserializer)?;
+        Self::try_from(bytes).map_err(serde::de::Error::custom)
     }
 }
 
@@ -338,5 +354,11 @@ mod tests {
         assert_serde_round_trip(&o);
         // Deserialization enforces the same invariant as `from_bytes`.
         assert!(serde_json::from_str::<HashCommitment>("[]").is_err());
+        assert!(serde_json::from_str::<HashCommitment>(r#""""#).is_err());
+        let hex = format!("\"{}\"", hex::encode(c.as_bytes()));
+        assert_eq!(serde_json::to_string(&c).unwrap(), hex);
+        let hex = format!("\"{}\"", hex::encode(o.as_bytes()));
+        assert_eq!(serde_json::to_string(&o).unwrap(), hex);
+        assert!(serde_json::from_str::<HashOpening>(r#""abcd""#).is_err());
     }
 }

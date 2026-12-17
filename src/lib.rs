@@ -36,9 +36,6 @@
 //!
 //! Feldman and Pedersen use the [`ShareVerifier`] trait to verify shares.
 //!
-//! In version 5, many of the required generics were removed and replaced with associated types.
-//! This simplified the API, made it easier to use, and reduced the amount of necessary code.
-//!
 //! To split a P-256 secret using Shamir:
 //!
 //! ```
@@ -194,11 +191,7 @@ mod element;
 mod error;
 pub mod feldman;
 mod fixed_array;
-#[allow(clippy::suspicious_arithmetic_impl)]
-#[allow(clippy::suspicious_op_assign_impl)]
 mod gf16;
-#[allow(clippy::suspicious_arithmetic_impl)]
-#[allow(clippy::suspicious_op_assign_impl)]
 mod gf256;
 #[cfg(feature = "hash-commitment")]
 pub mod hash_commitment;
@@ -215,6 +208,8 @@ mod primitive;
 mod saturating;
 #[cfg(feature = "lattice-pvss")]
 mod secret;
+#[cfg(all(feature = "serde", feature = "alloc"))]
+mod serde_hex;
 mod set;
 pub mod shamir;
 mod share;

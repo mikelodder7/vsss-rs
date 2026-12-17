@@ -81,6 +81,7 @@ impl IdentitySecretKey {
 pub struct Ciphertext {
     u: PolyQ,
     v: PolyQ,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_hex"))]
     masked: Vec<u8>,
 }
 
@@ -451,6 +452,9 @@ mod tests {
         assert_serde_round_trip(&key);
         let ct = encrypt::<Sha256>(mpk, b"serde", b"payload", &mut rng).expect("encrypt");
         assert_serde_round_trip(&ct);
+        let json = serde_json::to_string(&ct).expect("json");
+        let masked = hex::encode(ct.masked());
+        assert!(json.contains(&std::format!("\"masked\":\"{masked}\"")));
     }
 
     #[test]

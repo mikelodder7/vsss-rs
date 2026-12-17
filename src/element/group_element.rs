@@ -812,4 +812,12 @@ mod tests {
         value.zeroize();
         assert_eq!(value, ValueGroup(ProjectivePoint::IDENTITY));
     }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn group_element_serde_round_trips() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&generator());
+        assert_serde_round_trip(&ValueGroup(ProjectivePoint::IDENTITY));
+    }
 }

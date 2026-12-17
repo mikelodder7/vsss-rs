@@ -114,28 +114,34 @@ pub fn assert_serde_round_trip<T>(value: &T)
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + core::fmt::Debug,
 {
+    assert_serde_round_trip_by(value, |a, b| assert_eq!(a, b));
+}
+
+/// Like [`assert_serde_round_trip`] for types without `PartialEq`:
+/// `check(decoded, original)` must assert the two are equal.
+#[cfg(feature = "serde")]
+pub fn assert_serde_round_trip_by<T>(value: &T, check: impl Fn(&T, &T))
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
     let json = serde_json::to_string(value).expect("json");
-    assert_eq!(&serde_json::from_str::<T>(&json).expect("json"), value);
+    check(&serde_json::from_str::<T>(&json).expect("json"), value);
 
     let bytes = postcard::to_stdvec(value).expect("postcard");
-    assert_eq!(&postcard::from_bytes::<T>(&bytes).expect("postcard"), value);
+    check(&postcard::from_bytes::<T>(&bytes).expect("postcard"), value);
 
-    let mut cbor = std::vec::Vec::new();
-    ciborium::into_writer(value, &mut cbor).expect("cbor");
-    assert_eq!(
-        &ciborium::from_reader::<T, _>(cbor.as_slice()).expect("cbor"),
-        value
-    );
+    let cbor = serde_cbor_2::to_vec(value).expect("cbor");
+    check(&serde_cbor_2::from_slice::<T>(&cbor).expect("cbor"), value);
 
     let bare = serde_bare::to_vec(value).expect("bare");
-    assert_eq!(&serde_bare::from_slice::<T>(&bare).expect("bare"), value);
+    check(&serde_bare::from_slice::<T>(&bare).expect("bare"), value);
 
     let toml = toml::to_string(&TomlTable { value }).expect("toml");
-    assert_eq!(
+    check(
         &toml::from_str::<TomlTable<T>>(&toml).expect("toml").value,
-        value
+        value,
     );
 
     let yaml = yaml_serde::to_string(value).expect("yaml");
-    assert_eq!(&yaml_serde::from_str::<T>(&yaml).expect("yaml"), value);
+    check(&yaml_serde::from_str::<T>(&yaml).expect("yaml"), value);
 }

@@ -9,6 +9,8 @@
 //! may be needed for other protocols, such as Gennaro's DKG. Otherwise,
 //! the Feldman verifiers may be discarded.
 use crate::*;
+#[cfg(feature = "stream")]
+use core::future::Future;
 use core::ops::{Add, Sub};
 use generic_array::{
     ArrayLength, GenericArray,
@@ -32,7 +34,6 @@ pub struct PedersenOptions<'a, S: Share, V: ShareVerifier<S>> {
 
 /// A secret sharing scheme that uses Pedersen commitments as verifiers.
 /// See [PedersenVSS](https://www.cs.cornell.edu/courses/cs754/2001fa/129.PDF).
-#[allow(async_fn_in_trait)]
 pub trait Pedersen<S, V>: Shamir<S>
 where
     S: Share,
@@ -185,23 +186,26 @@ where
     /// Exactly `limit` identifiers are consumed. Returns
     /// [`Error::NotEnoughShareIdentifiers`] if the stream ends early.
     #[cfg(feature = "stream")]
-    async fn split_secret_with_participant_ids_stream_and_blind_verifiers(
+    fn split_secret_with_participant_ids_stream_and_blind_verifiers(
         threshold: usize,
         limit: usize,
         options: &PedersenOptions<'_, S, V>,
         rng: impl CryptoRng,
         participant_ids: impl futures_core::Stream<Item = S::Identifier>,
-    ) -> VsssResult<Self::PedersenResult> {
-        check_params(threshold, limit)?;
-        let participant_ids =
-            collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers).await?;
-        Self::split_secret_with_participant_ids_iter_and_blind_verifiers(
-            threshold,
-            limit,
-            options,
-            rng,
-            participant_ids,
-        )
+    ) -> impl Future<Output = VsssResult<Self::PedersenResult>> {
+        async move {
+            check_params(threshold, limit)?;
+            let participant_ids =
+                collect_stream_exact(limit, participant_ids, Error::NotEnoughShareIdentifiers)
+                    .await?;
+            Self::split_secret_with_participant_ids_iter_and_blind_verifiers(
+                threshold,
+                limit,
+                options,
+                rng,
+                participant_ids,
+            )
+        }
     }
 
     /// Create shares from a secret, participant identifiers, and options.
@@ -265,6 +269,13 @@ type Sub2<A> = <A as Sub<U2>>::Output;
 /// The result to use when the sizes are known or computed at compile time
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "S: serde::Serialize, S::Value: serde::Serialize, V: serde::Serialize",
+        deserialize = "S: serde::Deserialize<'de>, S::Value: serde::Deserialize<'de>, V: serde::Deserialize<'de>"
+    ))
+)]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub struct GenericArrayPedersenResult<S, V, THRESHOLD, SHARES>
 where
@@ -376,6 +387,13 @@ where
 /// The result to use when the sizes are known or computed at compile time
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(bound(
+        serialize = "S: serde::Serialize, S::Value: serde::Serialize, V: serde::Serialize",
+        deserialize = "S: serde::Deserialize<'de>, S::Value: serde::Deserialize<'de>, V: serde::Deserialize<'de>"
+    ))
+)]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub struct HybridArrayPedersenResult<S, V, THRESHOLD, SHARES>
 where
@@ -753,6 +771,22 @@ mod tests {
         ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(value))
     }
 
+    /// Asserts two Pedersen results agree field by field.
+    #[cfg(feature = "serde")]
+    fn same_result<R>(a: &R, b: &R)
+    where
+        R: PedersenResult<TestShare, TestVerifier>,
+        R::ShareSet: PartialEq + core::fmt::Debug,
+        R::FeldmanVerifierSet: PartialEq + core::fmt::Debug,
+        R::PedersenVerifierSet: PartialEq + core::fmt::Debug,
+    {
+        assert_eq!(a.blinder(), b.blinder());
+        assert_eq!(a.secret_shares(), b.secret_shares());
+        assert_eq!(a.blinder_shares(), b.blinder_shares());
+        assert_eq!(a.feldman_verifier_set(), b.feldman_verifier_set());
+        assert_eq!(a.pedersen_verifier_set(), b.pedersen_verifier_set());
+    }
+
     fn test_options<'a>(
         secret: &'a IdentifierPrimeField<Scalar>,
     ) -> PedersenOptions<'a, TestShare, TestVerifier> {
@@ -948,6 +982,13 @@ mod tests {
             >>::blinder_generator(hybrid.pedersen_verifier_set()),
             verifier(2)
         );
+
+        #[cfg(feature = "serde")]
+        {
+            use crate::tests::utils::assert_serde_round_trip_by;
+            assert_serde_round_trip_by(&generic, same_result);
+            assert_serde_round_trip_by(&hybrid, same_result);
+        }
     }
 
     #[test]

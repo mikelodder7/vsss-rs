@@ -419,4 +419,12 @@ mod tests {
         assert_eq!(one / Saturating::<1>::zero(), Saturating(Uint::<1>::MAX));
         assert_eq!(one % Saturating::<1>::zero(), Saturating::<1>::zero());
     }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn saturating_serde_round_trips() {
+        use crate::tests::utils::assert_serde_round_trip;
+        assert_serde_round_trip(&n(42));
+        assert_serde_round_trip(&Saturating::<1>::zero());
+    }
 }

@@ -103,6 +103,7 @@ pub struct PvssProof<F: PrimeField> {
 )]
 pub struct PvssDeal<F: PrimeField> {
     /// The dealer's identifier, part of every receiver identity.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_hex"))]
     pub dealer: Vec<u8>,
     /// `E_i`, the encrypted opening of receiver `i`, receiver 1 first.
     pub ciphertexts: Vec<Ciphertext>,
@@ -130,6 +131,7 @@ pub struct PvssOpening<F: PrimeField> {
     /// `⟦r⟧_i = r(i)`.
     pub randomness: IdentifierPrimeField<F>,
     /// The padding `q_i`.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_hex"))]
     pub pad: [u8; PAD_BYTES],
 }
 
@@ -821,6 +823,14 @@ mod tests {
         assert_serde_round_trip(&deal.ciphertexts[0]);
         let results = decrypt_all(&deal, 95);
         assert_serde_round_trip(opening(&results[0]));
+        let json = serde_json::to_string(&deal).expect("json");
+        assert!(json.contains(&std::format!(
+            "\"dealer\":\"{}\"",
+            hex::encode(&deal.dealer)
+        )));
+        let pad = hex::encode(opening(&results[0]).pad);
+        let json = serde_json::to_string(opening(&results[0])).expect("json");
+        assert!(json.contains(&std::format!("\"pad\":\"{pad}\"")));
         let (msk, mpk) = &keys()[0];
         let mut rng = StdRng::from_seed([96u8; 32]);
         let key = extract::<Sha256>(msk, mpk, &identity(DEALER, 1), &mut rng).expect("extract");
