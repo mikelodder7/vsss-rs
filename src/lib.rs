@@ -168,16 +168,18 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
 #[cfg(all(feature = "alloc", not(feature = "std")))]
-#[cfg_attr(all(feature = "alloc", not(feature = "std")), macro_use)]
+#[macro_use]
 extern crate alloc;
 
 #[cfg(feature = "std")]
-#[cfg_attr(feature = "std", macro_use)]
+#[macro_use]
 extern crate std;
 
 #[cfg(all(feature = "alloc", not(feature = "std")))]
 use alloc::vec::Vec;
 use core::fmt::Debug;
+use generic_array::{ArrayLength, GenericArray};
+use hybrid_array::{Array, ArraySize};
 #[cfg(feature = "std")]
 use std::vec::Vec;
 
@@ -205,7 +207,11 @@ mod polynomial;
 mod primitive;
 #[cfg(feature = "lattice-pvss")]
 mod secret;
-#[cfg(all(feature = "serde", feature = "alloc"))]
+#[cfg(all(
+    feature = "serde",
+    feature = "alloc",
+    any(feature = "bigint", feature = "hash-commitment")
+))]
 mod serde_hex;
 mod set;
 pub mod shamir;
@@ -222,7 +228,7 @@ pub use gf256::*;
 #[cfg(feature = "hash-commitment")]
 pub use hash_commitment::{HASH_OPENING_BYTES, HashCommitment, HashOpening};
 pub use numbering::*;
-pub use pedersen::{Pedersen, PedersenResult};
+pub use pedersen::{Pedersen, PedersenResult, PedersenResultOf};
 pub use polynomial::*;
 #[cfg(feature = "primitive")]
 pub use primitive::*;
@@ -275,7 +281,7 @@ where
     S: Share,
     V: ShareVerifier<S>,
 {
-    _marker: (core::marker::PhantomData<V>, core::marker::PhantomData<S>),
+    _marker: core::marker::PhantomData<(S, V)>,
 }
 
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -305,5 +311,45 @@ where
 {
     type FeldmanVerifierSet = Vec<V>;
     type PedersenVerifierSet = Vec<V>;
-    type PedersenResult = StdPedersenResult<S, V>;
+}
+
+vsss_typenum_array_impl!(
+    /// A verifiable secret sharing scheme whose sizes are fixed at compile
+    /// time and stored in [`GenericArray`]:
+    /// `THRESHOLD` coefficients and `SHARES` shares.
+    GenericArrayVsss,
+    GenericArray,
+    ArrayLength
+);
+
+vsss_typenum_array_impl!(
+    /// A verifiable secret sharing scheme whose sizes are fixed at compile
+    /// time and stored in [`Array`]: `THRESHOLD`
+    /// coefficients and `SHARES` shares.
+    HybridArrayVsss,
+    Array,
+    ArraySize
+);
+
+#[cfg(all(test, feature = "serde"))]
+mod marker_serde_tests {
+    use super::{GenericArrayVsss, HybridArrayVsss};
+    use crate::tests::utils::{TestShare, TestVerifier, assert_serde_round_trip_by};
+    use generic_array::typenum::{U2 as GenericU2, U3 as GenericU3};
+    use hybrid_array::typenum::{U2 as HybridU2, U3 as HybridU3};
+
+    #[test]
+    fn vsss_markers_serde_round_trip() {
+        // The markers carry no data and no `PartialEq`; decoding without
+        // error in every format is the whole contract. The skipped marker
+        // field keeps TOML, which has no unit type, working.
+        assert_serde_round_trip_by(
+            &GenericArrayVsss::<TestShare, TestVerifier, GenericU2, GenericU3>::default(),
+            |_, _| {},
+        );
+        assert_serde_round_trip_by(
+            &HybridArrayVsss::<TestShare, TestVerifier, HybridU2, HybridU3>::default(),
+            |_, _| {},
+        );
+    }
 }

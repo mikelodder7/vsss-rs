@@ -7,8 +7,6 @@ use super::invalid::*;
 use super::valid::*;
 use super::*;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::feldman::GenericArrayFeldmanVsss;
-#[cfg(any(feature = "alloc", feature = "std"))]
 use crate::pedersen::PedersenOptions;
 use bls12_381_plus::{
     G1Affine, G1Projective, G2Affine, G2Prepared, G2Projective, Scalar, multi_miller_loop,
@@ -53,7 +51,7 @@ fn simple_std() {
     let mut rng = MockRng::default();
     let secret = IdentifierPrimeField(Scalar::random(&mut rng));
 
-    let shares = GenericArrayFeldmanVsss::<
+    let shares = GenericArrayVsss::<
         TestShare<Scalar>,
         ValueGroup<G1Projective>,
         typenum::U3,
@@ -79,11 +77,8 @@ fn simple_std() {
         blinder_generator: None,
     };
     let ped_res =
-        StdPedersenResult::<TestShare<Scalar>, ValueGroup<G1Projective>>::split_secret_with_blind_verifiers(
-            THRESHOLD,
-            SHARES,
-            &options,
-            &mut rng,
+        StdVsss::<TestShare<Scalar>, ValueGroup<G1Projective>>::split_secret_with_blind_verifiers(
+            THRESHOLD, SHARES, &options, &mut rng,
         )
         .unwrap();
     assert_eq!(

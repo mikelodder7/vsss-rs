@@ -142,11 +142,53 @@ pub(crate) mod test_support {
             })
         })
     }
+
+    /// Sample mean and (unbiased) variance of `xs`.
+    pub(crate) fn moments(xs: &[f64]) -> (f64, f64) {
+        let n = xs.len() as f64;
+        let mean = xs.iter().sum::<f64>() / n;
+        let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
+        (mean, var)
+    }
+
+    /// Welch's t statistic between two samples, as dudect uses it.
+    pub(crate) fn welch_t(a: &[f64], b: &[f64]) -> f64 {
+        let (ma, va) = moments(a);
+        let (mb, vb) = moments(b);
+        (ma - mb) / (va / a.len() as f64 + vb / b.len() as f64).sqrt()
+    }
+
+    /// Timings below the `q`-quantile of the pooled data, per class, as
+    /// dudect does to shed interrupt noise.
+    pub(crate) fn crop(a: &[f64], b: &[f64], q: f64) -> (Vec<f64>, Vec<f64>) {
+        let mut pooled: Vec<f64> = a.iter().chain(b).copied().collect();
+        pooled.sort_by(f64::total_cmp);
+        let cut = pooled[((pooled.len() - 1) as f64 * q) as usize];
+        let keep = |xs: &[f64]| xs.iter().copied().filter(|&x| x <= cut).collect();
+        (keep(a), keep(b))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::test_support::{crop, moments, welch_t};
     use super::*;
+
+    #[test]
+    fn test_statistics_match_their_definitions() {
+        let a = [1.0, 2.0, 3.0, 4.0];
+        let b = [11.0, 12.0, 13.0, 14.0];
+        assert_eq!(moments(&a), (2.5, 5.0 / 3.0));
+        assert_eq!(welch_t(&a, &a), 0.0);
+        // Means differ by 10 with pooled standard error √(2·(5/3)/4).
+        let expected = -10.0 / (2.0 * (5.0 / 3.0) / 4.0f64).sqrt();
+        assert!((welch_t(&a, &b) - expected).abs() < 1e-12);
+        // The 0.5-quantile of the pooled eight values is 4.0.
+        let (ca, cb) = crop(&a, &b, 0.5);
+        assert_eq!((ca, cb), (a.to_vec(), std::vec![]));
+        let (ca, cb) = crop(&a, &b, 1.0);
+        assert_eq!((ca.len(), cb.len()), (4, 4));
+    }
 
     #[test]
     fn parameters_match_the_paper() {

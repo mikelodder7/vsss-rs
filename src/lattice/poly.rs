@@ -143,28 +143,30 @@ pub(crate) fn checked_mul_i128(a: &[i128], b: &[i128]) -> Option<Vec<i128>> {
     fits_i128(max_bits(a), max_bits(b), a.len().max(b.len())).then(|| negacyclic_mul(a, b))
 }
 
+/// Schoolbook negacyclic product over `i128`: the reference every lattice
+/// test compares a fast multiplication against.
+#[cfg(test)]
+pub(crate) fn naive_negacyclic_mul(a: &[i128], b: &[i128]) -> Vec<i128> {
+    let n = a.len();
+    let mut out = std::vec![0i128; n];
+    for (i, ai) in a.iter().enumerate() {
+        for (j, bj) in b.iter().enumerate() {
+            let k = i + j;
+            if k < n {
+                out[k] += ai * bj;
+            } else {
+                out[k - n] -= ai * bj;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::num::Wrapping;
     use rand::{RngExt, SeedableRng, rngs::StdRng};
-
-    /// Schoolbook negacyclic product over `i128`, the reference.
-    fn naive(a: &[i128], b: &[i128]) -> Vec<i128> {
-        let n = a.len();
-        let mut out = std::vec![0i128; n];
-        for (i, ai) in a.iter().enumerate() {
-            for (j, bj) in b.iter().enumerate() {
-                let k = i + j;
-                if k < n {
-                    out[k] += ai * bj;
-                } else {
-                    out[k - n] -= ai * bj;
-                }
-            }
-        }
-        out
-    }
 
     #[test]
     fn karatsuba_matches_schoolbook_for_every_coefficient_type() {
@@ -172,7 +174,7 @@ mod tests {
         for &n in &[1usize, 2, 33, 64, 256] {
             let a: Vec<i128> = (0..n).map(|_| i128::from(rng.random::<i32>())).collect();
             let b: Vec<i128> = (0..n).map(|_| i128::from(rng.random::<i32>())).collect();
-            let expected = naive(&a, &b);
+            let expected = naive_negacyclic_mul(&a, &b);
             assert_eq!(negacyclic_mul(&a, &b), expected, "i128, n = {n}");
 
             let wrap = |p: &[i128]| p.iter().map(|&c| Wrapping(c as u32)).collect::<Vec<_>>();
@@ -198,6 +200,13 @@ mod tests {
             Wrapping(5u32).mul_ref(&Wrapping(u32::MAX)),
             Wrapping(5u32.wrapping_neg())
         );
+    }
+
+    #[test]
+    fn naive_reference_wraps_negacyclically() {
+        // (1 + x)(1 − x) = 1 − x² = 2 in Z[x]/(x² + 1); x·x = −1.
+        assert_eq!(naive_negacyclic_mul(&[1, 1], &[1, -1]), [2, 0]);
+        assert_eq!(naive_negacyclic_mul(&[0, 1], &[0, 1]), [-1, 0]);
     }
 
     #[test]

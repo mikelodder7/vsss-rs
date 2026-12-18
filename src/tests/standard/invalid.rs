@@ -4,7 +4,7 @@
 */
 use super::super::utils::MockRng;
 use super::*;
-use crate::pedersen::{GenericArrayPedersenResult, PedersenOptions};
+use crate::pedersen::PedersenOptions;
 use elliptic_curve::PrimeField;
 use generic_array::typenum::{U1, U2, U3, U8};
 
@@ -35,19 +35,19 @@ pub fn split_invalid_args<S: Share, V: ShareVerifier<S>>() {
         blinder_generator: None,
     };
     assert!(
-        GenericArrayPedersenResult::<S, V, U2, U3>::split_secret_with_blind_verifiers(
+        GenericArrayVsss::<S, V, U2, U3>::split_secret_with_blind_verifiers(
             0, 0, &options, &mut rng
         )
         .is_err()
     );
     assert!(
-        GenericArrayPedersenResult::<S, V, U3, U2>::split_secret_with_blind_verifiers(
+        GenericArrayVsss::<S, V, U3, U2>::split_secret_with_blind_verifiers(
             3, 2, &options, &mut rng
         )
         .is_err()
     );
     assert!(
-        GenericArrayPedersenResult::<S, V, U1, U8>::split_secret_with_blind_verifiers(
+        GenericArrayVsss::<S, V, U1, U8>::split_secret_with_blind_verifiers(
             1, 8, &options, &mut rng
         )
         .is_err()

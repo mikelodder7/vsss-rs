@@ -37,7 +37,7 @@ use super::{
     Ciphertext, IdentitySecretKey, MasterPublicKey, MasterSecretKey, decrypt as ibe_decrypt,
     encrypt, extract, hash::expand, verify_key,
 };
-use crate::pi_la::index_identifier;
+use crate::hash_commitment::index_identifier;
 use crate::secret::Secret;
 use crate::*;
 use ctutils::CtEq;
@@ -335,13 +335,14 @@ fn is_well_formed<D: Digest, F: PrimeField>(
     threshold: usize,
     n: usize,
 ) -> bool {
-    let digest_len = <D as Digest>::output_size();
     deal.proof.w.len() == threshold
         && deal.ciphertexts.len() == n
         && deal.proof.commitments.len() == n
-        && deal.proof.commitments.iter().all(|c| {
-            c.share.as_bytes().len() == digest_len && c.padding.as_bytes().len() == digest_len
-        })
+        && deal
+            .proof
+            .commitments
+            .iter()
+            .all(|c| c.share.has_digest_len::<D>() && c.padding.has_digest_len::<D>())
 }
 
 /// Both commitment checks for `opening` against `deal`.
@@ -358,11 +359,8 @@ fn opening_is_valid<D: Digest, F: PrimeField>(
     let expected = commit_opening::<D, F>(opening, &b_i);
     // Compare both before combining, so the time does not reveal which
     // failed.
-    let share_ok = expected.share.as_bytes().ct_eq(commitment.share.as_bytes());
-    let padding_ok = expected
-        .padding
-        .as_bytes()
-        .ct_eq(commitment.padding.as_bytes());
+    let share_ok = expected.share.ct_eq(&commitment.share);
+    let padding_ok = expected.padding.ct_eq(&commitment.padding);
     bool::from(share_ok & padding_ok)
 }
 

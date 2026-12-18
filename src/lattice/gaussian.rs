@@ -111,6 +111,7 @@
 //! sums ([`cdt_count`]) and the remaining compares, selects, and the sign
 //! use `ctutils`, so no comparison is a branch.
 use super::N;
+use super::fft::MAX_EXACT_INT;
 use super::ring::PolyZ;
 use crate::{Error, VsssResult};
 use core::f64::consts::{LN_2, LOG2_E};
@@ -128,8 +129,6 @@ const INV_TWO_SIGMA_MAX_SQ: f64 = 1.0 / (2.0 * SIGMA_MAX * SIGMA_MAX);
 /// Rejection rounds before giving up. Each accepts with probability `0.625`,
 /// so failure has probability `0.375^512 < 2^-724`.
 const MAX_ATTEMPTS: u32 = 512;
-/// Centers must stay inside the exactly representable integers.
-const MAX_MAGNITUDE: f64 = (1u64 << 52) as f64;
 /// `2^63` as a float, the fixed-point scale of [`exp_fixed`].
 const TWO_POW_63: f64 = (1u64 << 63) as f64;
 /// `2^64` as a float.
@@ -331,9 +330,6 @@ const EXP_COEFFS: [u64; 19] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "zeroize", derive(zeroize::Zeroize))]
 pub struct SamplerZ {
-    /// The width `σ'`.
-    #[cfg(test)]
-    sigma: f64,
     /// `1/(2σ'²)`.
     inv_two_sigma_sq: f64,
     /// `σ_min/σ'` in `2^63` fixed point.
@@ -348,8 +344,6 @@ impl SamplerZ {
             return Err(Error::Lattice("Gaussian width outside [σ_min, σ_max]"));
         }
         Ok(Self {
-            #[cfg(test)]
-            sigma,
             inv_two_sigma_sq: 1.0 / (2.0 * sigma * sigma),
             // In (0.71, 1]; at exactly 1 the conversion yields 2^63, which
             // fits.
@@ -357,16 +351,16 @@ impl SamplerZ {
         })
     }
 
-    /// The width `σ'`.
+    /// The width `σ'`, recovered from `1/(2σ'²)` to within rounding.
     #[cfg(test)]
     pub(crate) fn sigma(&self) -> f64 {
-        self.sigma
+        (0.5 / self.inv_two_sigma_sq).sqrt()
     }
 
     /// Draw `z ← D_{Z,σ',center}`. Fails if `|center| ≥ 2^52` or is not a
     /// number, or, with probability below `2^-724`, if every round rejects.
     pub fn sample<R: CryptoRng + ?Sized>(&self, center: f64, rng: &mut R) -> VsssResult<i64> {
-        if center.is_nan() || center.abs() >= MAX_MAGNITUDE {
+        if center.is_nan() || center.abs() >= MAX_EXACT_INT {
             return Err(Error::Lattice("Gaussian center out of range"));
         }
         let floor = center.floor();
@@ -490,15 +484,8 @@ pub(crate) fn skip_poly<R: CryptoRng + ?Sized>(rng: &mut R) {
 mod tests {
     use super::*;
     use crate::lattice::SIGMA_F;
+    use crate::lattice::test_support::{crop, moments, welch_t};
     use rand::{RngExt, SeedableRng, rngs::StdRng};
-
-    /// Sample mean and variance of `samples` draws.
-    fn moments(xs: &[f64]) -> (f64, f64) {
-        let n = xs.len() as f64;
-        let mean = xs.iter().sum::<f64>() / n;
-        let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-        (mean, var)
-    }
 
     /// The ideal pmf of `D_{Z,σ,c}` on `lo..=hi`, normalized over a wide
     /// window.
@@ -602,19 +589,19 @@ mod tests {
             assert!(SamplerZ::new(bad).is_err(), "σ = {bad}");
         }
         let sampler = SamplerZ::new(SIGMA_MIN).expect("in range");
-        assert_eq!(sampler.sigma(), SIGMA_MIN);
+        assert!((sampler.sigma() - SIGMA_MIN).abs() < 1e-12);
         for bad in [
             f64::INFINITY,
             f64::NAN,
             1e300,
-            MAX_MAGNITUDE,
-            -MAX_MAGNITUDE,
+            MAX_EXACT_INT,
+            -MAX_EXACT_INT,
         ] {
             assert!(sampler.sample(bad, &mut rng).is_err(), "c = {bad}");
         }
         // The boundary widths work, and the output stays near the center.
         for sampler in [sampler, SamplerZ::new(SIGMA_MAX).expect("in range")] {
-            for center in [MAX_MAGNITUDE - 1024.0, -(MAX_MAGNITUDE - 1024.0), 7.4999] {
+            for center in [MAX_EXACT_INT - 1024.0, -(MAX_EXACT_INT - 1024.0), 7.4999] {
                 let z = sampler.sample(center, &mut rng).expect("valid");
                 assert!((z as f64 - center).abs() < 40.0, "z = {z}, c = {center}");
             }
@@ -819,23 +806,6 @@ mod tests {
         assert_eq!(p.coeffs().len(), N);
         let mean = p.eval_at_one() as f64 / N as f64;
         assert!(mean.abs() < 5.0 * SIGMA_F / (N as f64).sqrt());
-    }
-
-    /// Welch's t statistic between two samples.
-    fn welch_t(a: &[f64], b: &[f64]) -> f64 {
-        let (ma, va) = moments(a);
-        let (mb, vb) = moments(b);
-        (ma - mb) / (va / a.len() as f64 + vb / b.len() as f64).sqrt()
-    }
-
-    /// Timings below the `q`-quantile of the pooled data, per class, as
-    /// dudect does to shed interrupt noise.
-    fn crop(a: &[f64], b: &[f64], q: f64) -> (Vec<f64>, Vec<f64>) {
-        let mut pooled: Vec<f64> = a.iter().chain(b).copied().collect();
-        pooled.sort_by(f64::total_cmp);
-        let cut = pooled[((pooled.len() - 1) as f64 * q) as usize];
-        let keep = |xs: &[f64]| xs.iter().copied().filter(|&x| x <= cut).collect();
-        (keep(a), keep(b))
     }
 
     /// A dudect-style leakage test: fixed (center, width) against random

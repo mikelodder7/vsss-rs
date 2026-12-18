@@ -87,6 +87,12 @@ const PRECISION: u32 = 53;
 const QUOTIENT_LIMIT: i32 = 60;
 /// Largest round-off coefficient accepted from the FFT, `2^62`.
 const MAX_ROUNDOFF: f64 = (1u64 << 62) as f64;
+/// Bits of an `f64` mantissa below the implicit leading one, `52`.
+const F64_MANTISSA_BITS: u32 = f64::MANTISSA_DIGITS - 1;
+/// The `f64` exponent bias, `1023`.
+const F64_EXPONENT_BIAS: u32 = (f64::MAX_EXP - 1) as u32;
+/// Mask of the 11 exponent bits once shifted down, `0x7ff`.
+const F64_EXPONENT_MASK: u64 = (1 << (u64::BITS - F64_MANTISSA_BITS - 1)) - 1;
 
 /// Mean bit length of the degree-1 resultant, measured over 60 solves.
 const RESULTANT_BITS: u32 = 14_170;
@@ -584,7 +590,7 @@ fn top_bits<W: FixedInt>(a: &[W], b: &[W], floor: u32) -> TopBits {
 
 /// `2^e` as a float for `e < 1024`, built from its bit pattern.
 fn pow2(e: u32) -> f64 {
-    f64::from_bits(u64::from(1023 + e) << 52)
+    f64::from_bits(u64::from(F64_EXPONENT_BIAS + e) << F64_MANTISSA_BITS)
 }
 
 /// `acc −= (f·k) << scale` in `Z[x]/(x^n + 1)`, schoolbook with a small
@@ -613,7 +619,7 @@ fn sub_scaled<W: FixedInt, P: FixedInt>(acc: &mut [W], f: &[P], k: &[i64], scale
 /// positive `x`, read from the bit pattern so no comparison is needed.
 /// Zero and subnormals give `−1023`, infinities and NaN give `1024`.
 fn exponent(x: f64) -> i32 {
-    ((x.to_bits() >> 52) & 0x7ff) as i32 - 1023
+    ((x.to_bits() >> F64_MANTISSA_BITS) & F64_EXPONENT_MASK) as i32 - F64_EXPONENT_BIAS as i32
 }
 
 /// Babai round-off: subtract `k·(f, g)` from `(F, G)` with
@@ -689,6 +695,7 @@ fn reduce<L: Level>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lattice::test_support::{moments, welch_t};
     use crate::lattice::{GS_NORM_BOUND, gram_schmidt_norm, sample_poly};
     use rand::{RngExt, SeedableRng, rngs::StdRng};
 
@@ -837,6 +844,15 @@ mod tests {
 
         assert_eq!(pow2(0), 1.0);
         assert_eq!(pow2(62), MAX_ROUNDOFF);
+        assert_eq!(
+            (F64_MANTISSA_BITS, F64_EXPONENT_BIAS, F64_EXPONENT_MASK),
+            (52, 1023, 0x7ff)
+        );
+        assert_eq!(exponent(1.0), 0);
+        assert_eq!(exponent(8.0), 3);
+        assert_eq!(exponent(0.75), -1);
+        assert_eq!(exponent(0.0), -1023);
+        assert_eq!(exponent(f64::INFINITY), 1024);
         assert_eq!(
             (ct_max(3, 9), ct_max(9, 3), ct_min(3, 9), ct_min(9, 3)),
             (9, 9, 3, 3)
@@ -1126,20 +1142,12 @@ mod tests {
             core::hint::black_box(out);
             timings[class].push(elapsed);
         }
-        let stats = |xs: &[f64]| {
-            let n = xs.len() as f64;
-            let mean = xs.iter().sum::<f64>() / n;
-            let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-            (mean, var / n)
-        };
-        let (m0, v0) = stats(&timings[0]);
-        let (m1, v1) = stats(&timings[1]);
-        let t = (m0 - m1) / (v0 + v1).sqrt();
+        let t = welch_t(&timings[0], &timings[1]);
         std::eprintln!(
             "bezout Welch t = {t:.3} (fixed {:.0} ns over {}, random {:.0} ns over {})",
-            m0,
+            moments(&timings[0]).0,
             timings[0].len(),
-            m1,
+            moments(&timings[1]).0,
             timings[1].len()
         );
         assert!(t.abs() < 4.5, "|t| = {}", t.abs());

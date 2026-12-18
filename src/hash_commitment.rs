@@ -130,11 +130,18 @@ impl HashCommitment {
         randomness: &[u8],
     ) -> VsssResult<()> {
         let expected = Self::commit_parts::<D>(domain, parts, randomness);
-        if bool::from(expected.0.as_slice().ct_eq(self.0.as_slice())) {
+        if bool::from(expected.ct_eq(self)) {
             Ok(())
         } else {
             Err(Error::InvalidShare)
         }
+    }
+
+    /// Whether the digest has the output length of `D`, which every
+    /// commitment made with `D` does.
+    #[cfg(feature = "pi-la")]
+    pub(crate) fn has_digest_len<D: Digest>(&self) -> bool {
+        self.0.len() == <D as Digest>::output_size()
     }
 
     /// The digest bytes.
@@ -147,6 +154,23 @@ impl HashCommitment {
     pub fn from_bytes(bytes: &[u8]) -> VsssResult<Self> {
         Self::try_from(bytes.to_vec())
     }
+}
+
+/// Constant-time comparison of the digests; false for differing lengths.
+impl CtEq for HashCommitment {
+    fn ct_eq(&self, other: &Self) -> Choice {
+        self.0.as_slice().ct_eq(other.0.as_slice())
+    }
+}
+
+/// Participant `index` as a field element: the sequential identifier
+/// [`pi_la::split_secret`](crate::pi_la::split_secret) assigns and the
+/// lattice PVSS evaluation point. Shared by both hash-based schemes.
+#[cfg(feature = "curve")]
+pub(crate) fn index_identifier<F: elliptic_curve::PrimeField>(
+    index: usize,
+) -> IdentifierPrimeField<F> {
+    IdentifierPrimeField(F::from(index as u64))
 }
 
 impl TryFrom<Vec<u8>> for HashCommitment {
@@ -320,6 +344,31 @@ mod tests {
             whole.verify_parts::<Sha256>(b"dt", &[b"me", b"ssagE"], b"rnd"),
             Err(Error::InvalidShare)
         );
+    }
+
+    #[test]
+    fn commitments_compare_in_constant_time_and_know_their_digest_length() {
+        let (c, _) = HashCommitment::commit::<Sha256>(DOMAIN, MESSAGE, rng());
+        assert!(bool::from(c.ct_eq(&c.clone())));
+        let mut flipped = c.as_bytes().to_vec();
+        flipped[5] ^= 0x80;
+        let flipped = HashCommitment::from_bytes(&flipped).unwrap();
+        assert!(!bool::from(c.ct_eq(&flipped)));
+        let short = HashCommitment::from_bytes(&c.as_bytes()[..31]).unwrap();
+        assert!(!bool::from(c.ct_eq(&short)));
+        assert!(c.has_digest_len::<Sha256>());
+        assert!(!c.has_digest_len::<Sha512>());
+        assert!(!short.has_digest_len::<Sha256>());
+    }
+
+    #[cfg(feature = "curve")]
+    #[test]
+    fn index_identifier_is_the_index_as_a_field_element() {
+        assert_eq!(
+            index_identifier::<k256::Scalar>(3).0,
+            k256::Scalar::from(3u64)
+        );
+        assert_eq!(index_identifier::<k256::Scalar>(0).0, k256::Scalar::ZERO);
     }
 
     #[test]

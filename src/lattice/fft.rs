@@ -41,6 +41,10 @@ use std::vec::Vec;
 
 /// The error for an FFT input whose length is not a power of two.
 const FFT_LENGTH: Error = Error::Lattice("FFT length must be a power of two");
+/// `2^52`: every integer below it in magnitude is exactly representable as
+/// an `f64`, so values the lattice converts between the two must stay under
+/// it.
+pub(crate) const MAX_EXACT_INT: f64 = (1u64 << 52) as f64;
 
 /// A complex number in `f64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -248,7 +252,7 @@ pub(crate) fn integer_poly(p: &[Complex]) -> VsssResult<PolyZ> {
         .into_iter()
         .map(|c| {
             let r = c.round();
-            (r.is_finite() && r.abs() < (1u64 << 52) as f64)
+            (r.is_finite() && r.abs() < MAX_EXACT_INT)
                 .then_some(r as i64)
                 .ok_or(Error::Lattice("sampled coefficient out of range"))
         })
@@ -436,6 +440,16 @@ mod tests {
         let a = [Complex { re: 3.0, im: 4.0 }, Complex { re: 1.0, im: 0.0 }];
         let b = [Complex { re: 0.0, im: 2.0 }, Complex { re: -1.0, im: 1.0 }];
         assert_eq!(pair_norm_sq(&a, &b), std::vec![29.0, 3.0]);
+    }
+
+    #[test]
+    fn max_exact_int_is_the_f64_integer_limit() {
+        assert_eq!(MAX_EXACT_INT, 4_503_599_627_370_496.0);
+        assert_eq!(MAX_EXACT_INT, 2f64.powi(f64::MANTISSA_DIGITS as i32 - 1));
+        // Just below it every integer is exact; at it, odd neighbours are not.
+        assert_eq!((MAX_EXACT_INT - 1.0) as u64, (1u64 << 52) - 1);
+        assert_eq!(MAX_EXACT_INT + 1.0, (1u64 << 52) as f64 + 1.0);
+        assert_ne!((2.0 * MAX_EXACT_INT + 1.0) as u64, (1u64 << 53) + 1);
     }
 
     #[test]

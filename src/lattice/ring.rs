@@ -116,11 +116,6 @@ impl PolyQ {
         sum_of_squares(&self.centered())
     }
 
-    /// The adjoint `a* = a_0 − Σ_{i≥1} a_{N−i} x^i`, so `a*(x) = a(x⁻¹)`.
-    pub fn adjoint(&self) -> Self {
-        Self::from_reduced(adjoint(&self.coeffs, |c| c.wrapping_neg() & Q_MASK))
-    }
-
     /// The multiplicative inverse modulo `q`. It exists exactly when `a(1)`
     /// is odd; otherwise this returns an error.
     pub fn inverse(&self) -> VsssResult<Self> {
@@ -244,13 +239,6 @@ impl PolyZ {
         &self.coeffs
     }
 
-    /// The adjoint `a* = a_0 − Σ_{i≥1} a_{N−i} x^i`.
-    pub fn adjoint(&self) -> Self {
-        Self {
-            coeffs: adjoint(&self.coeffs, |c| -c),
-        }
-    }
-
     /// `a(1)`, the sum of the coefficients.
     pub fn eval_at_one(&self) -> i128 {
         self.coeffs.iter().map(|&c| i128::from(c)).sum()
@@ -317,19 +305,10 @@ fn center(c: u32) -> i64 {
     wide.ct_select(&(wide - (1i64 << LOG_Q)), c.ct_gt(&(Q >> 1)))
 }
 
-/// `out_0 = c_0`, `out_i = −c_{N−i}`.
-fn adjoint<T: Copy>(coeffs: &[T], neg: impl Fn(T) -> T) -> Vec<T> {
-    coeffs
-        .iter()
-        .take(1)
-        .copied()
-        .chain(coeffs.iter().skip(1).rev().map(|&c| neg(c)))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lattice::poly::naive_negacyclic_mul;
     use rand::{RngExt, SeedableRng, rngs::StdRng};
 
     fn random_q(rng: &mut StdRng) -> PolyQ {
@@ -337,22 +316,19 @@ mod tests {
         PolyQ::from_coeffs(&c).expect("length N")
     }
 
-    /// Schoolbook negacyclic product with `i128` accumulation, reduced at
-    /// the end: the reference for [`PolyQ`] multiplication.
+    /// `p`'s coefficients widened to `i128`.
+    fn wide_q(p: &PolyQ) -> Vec<i128> {
+        p.coeffs().iter().map(|&c| i128::from(c)).collect()
+    }
+
+    /// The schoolbook product with `i128` accumulation, reduced at the
+    /// end: the reference for [`PolyQ`] multiplication.
     fn naive_mul_q(a: &PolyQ, b: &PolyQ) -> PolyQ {
-        let mut acc = std::vec![0i128; N];
-        for (i, &ai) in a.coeffs().iter().enumerate() {
-            for (j, &bj) in b.coeffs().iter().enumerate() {
-                let p = i128::from(ai) * i128::from(bj);
-                if i + j < N {
-                    acc[i + j] += p;
-                } else {
-                    acc[i + j - N] -= p;
-                }
-            }
-        }
         let q = i128::from(Q);
-        let c: Vec<u32> = acc.iter().map(|&v| v.rem_euclid(q) as u32).collect();
+        let c: Vec<u32> = naive_negacyclic_mul(&wide_q(a), &wide_q(b))
+            .iter()
+            .map(|&v| v.rem_euclid(q) as u32)
+            .collect();
         PolyQ::from_coeffs(&c).expect("length N")
     }
 
@@ -411,20 +387,6 @@ mod tests {
         let half = i64::from(Q / 2);
         assert!(centered.iter().all(|&v| -half < v && v <= half));
         assert_eq!(PolyQ::from_signed(&centered).expect("length N"), p);
-    }
-
-    #[test]
-    fn adjoint_matches_definition_and_is_multiplicative() {
-        let mut rng = StdRng::from_seed([13u8; 32]);
-        let a = random_q(&mut rng);
-        let b = random_q(&mut rng);
-        let star = a.adjoint();
-        assert_eq!(star.coeffs()[0], a.coeffs()[0]);
-        for i in 1..N {
-            assert_eq!(star.coeffs()[i], a.coeffs()[N - i].wrapping_neg() & Q_MASK);
-        }
-        assert_eq!(star.adjoint(), a);
-        assert_eq!((&a * &b).adjoint(), &a.adjoint() * &b.adjoint());
     }
 
     #[test]
@@ -527,19 +489,13 @@ mod tests {
         let a = small();
         let b = small();
         let prod = a.checked_mul(&b).expect("small operands");
-        let mut expected = std::vec![0i128; N];
-        for (i, &ai) in a.coeffs().iter().enumerate() {
-            for (j, &bj) in b.coeffs().iter().enumerate() {
-                let p = i128::from(ai) * i128::from(bj);
-                if i + j < N {
-                    expected[i + j] += p;
-                } else {
-                    expected[i + j - N] -= p;
-                }
-            }
-        }
-        let got: Vec<i128> = prod.coeffs().iter().map(|&c| i128::from(c)).collect();
-        assert_eq!(got, expected);
+        let wide = |p: &PolyZ| {
+            p.coeffs()
+                .iter()
+                .map(|&c| i128::from(c))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(wide(&prod), naive_negacyclic_mul(&wide(&a), &wide(&b)));
         assert_eq!(
             a.checked_add(&b)
                 .expect("small")
@@ -547,7 +503,6 @@ mod tests {
                 .expect("small"),
             a
         );
-        assert_eq!(a.adjoint().adjoint(), a);
         assert_eq!(PolyQ::from(&prod), &PolyQ::from(&a) * &PolyQ::from(&b));
 
         let huge = PolyZ::constant(i64::MAX).expect("in range");

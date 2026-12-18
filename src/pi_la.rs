@@ -34,6 +34,7 @@
 //!   application, as with Feldman.
 //! - The commitments are not homomorphic, so this cannot replace Feldman in
 //!   protocols that add commitments together, such as most DKGs.
+use crate::hash_commitment::index_identifier;
 use crate::*;
 use digest::Digest;
 use elliptic_curve::PrimeField;
@@ -174,11 +175,10 @@ impl<F: PrimeField> PiLaProof<F> {
         if self.z.len() != threshold {
             return Err(Error::InvalidShare);
         }
-        let digest_len = <D as Digest>::output_size();
         if self
             .commitments
             .iter()
-            .any(|c| c.digest.as_bytes().len() != digest_len)
+            .any(|c| !c.digest.has_digest_len::<D>())
         {
             return Err(Error::InvalidShare);
         }
@@ -201,12 +201,6 @@ impl<F: PrimeField> PiLaProof<F> {
             r_i.0.to_repr().as_ref(),
         )
     }
-}
-
-/// Participant `index` as a field element, the sequential identifier
-/// [`split_secret`] assigns and the PVSS evaluation point.
-pub(crate) fn index_identifier<F: PrimeField>(index: usize) -> IdentifierPrimeField<F> {
-    IdentifierPrimeField(F::from(index as u64))
 }
 
 /// Derive the non-zero challenge `d` from the threshold and every

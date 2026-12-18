@@ -395,8 +395,9 @@ mod tests {
             let (lo, hi) = sigmas
                 .iter()
                 .fold((f64::MAX, 0.0f64), |(lo, hi), &s| (lo.min(s), hi.max(s)));
+            // `sigma()` is recovered from `1/(2σ²)`, hence the rounding slack.
             assert!(
-                lo >= SIGMA_MIN && hi <= SIGMA_MAX,
+                lo >= SIGMA_MIN * (1.0 - 1e-12) && hi <= SIGMA_MAX * (1.0 + 1e-12),
                 "leaf widths in [{lo}, {hi}]"
             );
             assert!(
@@ -453,7 +454,13 @@ mod tests {
         let LdlTree::Leaf { widths, .. } = &leaf else {
             panic!("n = 1 is a leaf");
         };
-        assert_eq!(widths.map(|w| w.sigma()), [2.5, 2.0]);
+        for (width, expected) in widths.iter().zip([2.5, 2.0]) {
+            assert!(
+                (width.sigma() - expected).abs() < 1e-12,
+                "σ = {}",
+                width.sigma()
+            );
+        }
         // A leaf width outside [σ_min, σ_max] is an error.
         assert!(LdlTree::new(&[1.0], &[zero], &[1.0], 3.0, &[]).is_err());
         let mut rng = StdRng::from_seed([62u8; 32]);

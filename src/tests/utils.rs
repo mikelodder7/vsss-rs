@@ -3,7 +3,24 @@
     SPDX-License-Identifier: Apache-2.0
 */
 
+use crate::{IdentifierPrimeField, PrimeFieldShare, Share, ValueGroup};
+use k256::{ProjectivePoint, Scalar};
 use rand_core::{Infallible, SeedableRng, TryCryptoRng, TryRng};
+
+/// The k256 share most unit tests split.
+pub type TestShare = PrimeFieldShare<Scalar>;
+/// The k256 verifier most unit tests commit with.
+pub type TestVerifier = ValueGroup<ProjectivePoint>;
+
+/// A k256 field element from a small integer.
+pub fn id(value: u64) -> IdentifierPrimeField<Scalar> {
+    IdentifierPrimeField(Scalar::from(value))
+}
+
+/// A k256 share from small integers.
+pub fn share(identifier: u64, value: u64) -> TestShare {
+    TestShare::with_identifier_and_value(id(identifier), id(value))
+}
 
 #[cfg(feature = "stream")]
 use core::{

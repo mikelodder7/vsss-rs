@@ -65,7 +65,9 @@ impl FromHexBytes for Vec<u8> {
     }
 
     fn from_hex<E: de::Error>(hex: &str) -> Result<Self, E> {
-        hex::decode(hex).map_err(E::custom)
+        let mut out = vec![0u8; hex.len() / 2];
+        decode_hex_into(hex, &mut out).map_err(E::custom)?;
+        Ok(out)
     }
 
     fn from_slice<E: de::Error>(bytes: &[u8]) -> Result<Self, E> {
@@ -92,7 +94,7 @@ impl<const N: usize> FromHexBytes for [u8; N] {
 
     fn from_hex<E: de::Error>(hex: &str) -> Result<Self, E> {
         let mut out = [0u8; N];
-        hex::decode_to_slice(hex, &mut out).map_err(E::custom)?;
+        decode_hex_into(hex, &mut out).map_err(E::custom)?;
         Ok(out)
     }
 
@@ -114,6 +116,31 @@ impl<const N: usize> FromHexBytes for [u8; N] {
         }
         Ok(out)
     }
+}
+
+/// Decodes `hex` into `out`, which must hold exactly `hex.len() / 2` bytes.
+/// Accepts both cases; rejects odd lengths, non-hex characters, and length
+/// mismatches with a static message suitable for `de::Error::custom`.
+fn decode_hex_into(hex: &str, out: &mut [u8]) -> Result<(), &'static str> {
+    let digits = hex.as_bytes();
+    if !digits.len().is_multiple_of(2) {
+        return Err("hex string has an odd length");
+    }
+    if digits.len() / 2 != out.len() {
+        return Err("hex string has the wrong length");
+    }
+    let nibble = |d: u8| -> Result<u8, &'static str> {
+        match d {
+            b'0'..=b'9' => Ok(d - b'0'),
+            b'a'..=b'f' => Ok(d - b'a' + 10),
+            b'A'..=b'F' => Ok(d - b'A' + 10),
+            _ => Err("hex string has a non-hex character"),
+        }
+    };
+    for (byte, pair) in out.iter_mut().zip(digits.as_chunks::<2>().0) {
+        *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+    }
+    Ok(())
 }
 
 /// Formats bytes as lowercase hex without allocating.

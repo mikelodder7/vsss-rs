@@ -1,5 +1,6 @@
 #[macro_export]
-/// Implements all the VSSS traits for a fixed array.
+/// Implements all the VSSS traits for a fixed array and names the Pedersen
+/// result alias `$pedersen_result`.
 macro_rules! vsss_fixed_array_impl {
     ($name:ident, $pedersen_result:ident, $threshold:expr, $shares:expr) => {
         #[derive(Debug, Copy, Clone)]
@@ -18,59 +19,83 @@ macro_rules! vsss_fixed_array_impl {
         impl<S: Share, V: ShareVerifier<S>> Pedersen<S, V> for $name<S, V> {
             type FeldmanVerifierSet = [V; $threshold + 1];
             type PedersenVerifierSet = [V; $threshold + 2];
-            type PedersenResult = $pedersen_result<S, V>;
         }
 
         /// A Pedersen result for static arrays.
-        #[derive(Debug, Copy, Clone)]
-        pub struct $pedersen_result<S: Share, V: ShareVerifier<S>> {
-            blinder: S::Value,
-            secret_shares: [S; $shares],
-            blinder_shares: [S; $shares],
-            feldman_verifier_set: [V; $threshold + 1],
-            pedersen_verifier_set: [V; $threshold + 2],
+        pub type $pedersen_result<S, V> = $crate::PedersenResult<
+            <S as $crate::Share>::Value,
+            [S; $shares],
+            [V; $threshold + 1],
+            [V; $threshold + 2],
+        >;
+    };
+}
+
+/// Implements Shamir, Feldman, and Pedersen for a marker type whose sizes
+/// are typenum unsigned integers stored in `$array` (bounded by `$len`).
+macro_rules! vsss_typenum_array_impl {
+    ($(#[$doc:meta])* $name:ident, $array:ident, $len:ident) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, Default)]
+        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+        #[cfg_attr(feature = "serde", serde(bound = ""))]
+        pub struct $name<S, V, THRESHOLD, SHARES>
+        where
+            S: Share,
+            V: ShareVerifier<S>,
+            SHARES: $len,
+            THRESHOLD: $len
+                + core::ops::Add<generic_array::typenum::B1>
+                + core::ops::Add<generic_array::typenum::U2>,
+            generic_array::typenum::Add1<THRESHOLD>: $len,
+            $crate::pedersen::Add2<THRESHOLD>: $len,
+        {
+            #[cfg_attr(feature = "serde", serde(skip))]
+            _marker: core::marker::PhantomData<(S, V, THRESHOLD, SHARES)>,
         }
 
-        impl<S: Share, V: ShareVerifier<S>> PedersenResult<S, V> for $pedersen_result<S, V> {
-            type ShareSet = [S; $shares];
-            type FeldmanVerifierSet = [V; $threshold + 1];
-            type PedersenVerifierSet = [V; $threshold + 2];
+        impl<S, V, THRESHOLD, SHARES> Shamir<S> for $name<S, V, THRESHOLD, SHARES>
+        where
+            S: Share,
+            V: ShareVerifier<S>,
+            SHARES: $len,
+            THRESHOLD: $len
+                + core::ops::Add<generic_array::typenum::B1>
+                + core::ops::Add<generic_array::typenum::U2>,
+            generic_array::typenum::Add1<THRESHOLD>: $len,
+            $crate::pedersen::Add2<THRESHOLD>: $len,
+        {
+            type InnerPolynomial = $array<S, THRESHOLD>;
+            type ShareSet = $array<S, SHARES>;
+        }
 
-            fn new(
-                blinder: S::Value,
-                secret_shares: Self::ShareSet,
-                blinder_shares: Self::ShareSet,
-                feldman_verifier_set: Self::FeldmanVerifierSet,
-                pedersen_verifier_set: Self::PedersenVerifierSet,
-            ) -> Self {
-                Self {
-                    blinder,
-                    secret_shares,
-                    blinder_shares,
-                    feldman_verifier_set,
-                    pedersen_verifier_set,
-                }
-            }
+        impl<S, V, THRESHOLD, SHARES> Feldman<S, V> for $name<S, V, THRESHOLD, SHARES>
+        where
+            S: Share,
+            V: ShareVerifier<S>,
+            SHARES: $len,
+            THRESHOLD: $len
+                + core::ops::Add<generic_array::typenum::B1>
+                + core::ops::Add<generic_array::typenum::U2>,
+            generic_array::typenum::Add1<THRESHOLD>: $len,
+            $crate::pedersen::Add2<THRESHOLD>: $len,
+        {
+            type VerifierSet = $array<V, generic_array::typenum::Add1<THRESHOLD>>;
+        }
 
-            fn blinder(&self) -> &S::Value {
-                &self.blinder
-            }
-
-            fn secret_shares(&self) -> &Self::ShareSet {
-                &self.secret_shares
-            }
-
-            fn blinder_shares(&self) -> &Self::ShareSet {
-                &self.blinder_shares
-            }
-
-            fn feldman_verifier_set(&self) -> &Self::FeldmanVerifierSet {
-                &self.feldman_verifier_set
-            }
-
-            fn pedersen_verifier_set(&self) -> &Self::PedersenVerifierSet {
-                &self.pedersen_verifier_set
-            }
+        impl<S, V, THRESHOLD, SHARES> Pedersen<S, V> for $name<S, V, THRESHOLD, SHARES>
+        where
+            S: Share,
+            V: ShareVerifier<S>,
+            SHARES: $len,
+            THRESHOLD: $len
+                + core::ops::Add<generic_array::typenum::B1>
+                + core::ops::Add<generic_array::typenum::U2>,
+            generic_array::typenum::Add1<THRESHOLD>: $len,
+            $crate::pedersen::Add2<THRESHOLD>: $len,
+        {
+            type FeldmanVerifierSet = $array<V, generic_array::typenum::Add1<THRESHOLD>>;
+            type PedersenVerifierSet = $array<V, $crate::pedersen::Add2<THRESHOLD>>;
         }
     };
 }
@@ -1444,8 +1469,8 @@ macro_rules! binary_field_tests {
 mod tests {
     use crate::pedersen::PedersenOptions;
     use crate::{
-        Feldman, IdentifierPrimeField, Pedersen, PedersenResult, PrimeFieldShare, ReadableShareSet,
-        Shamir, Share, ShareVerifier, ValueGroup,
+        Feldman, IdentifierPrimeField, Pedersen, PrimeFieldShare, ReadableShareSet, Shamir, Share,
+        ShareVerifier, ValueGroup,
     };
     use k256::{ProjectivePoint, Scalar};
     use rand::{SeedableRng, rngs::StdRng};
@@ -1471,7 +1496,7 @@ mod tests {
             secret_generator: Some(TestVerifier::generator()),
             blinder_generator: Some(ValueGroup(ProjectivePoint::GENERATOR * Scalar::from(2u64))),
         };
-        let result =
+        let result: FixedPedersenResultForTest<TestShare, TestVerifier> =
             FixedVsssForTest::<TestShare, TestVerifier>::split_secret_with_blind_verifiers(
                 2, 3, &options, &mut rng,
             )

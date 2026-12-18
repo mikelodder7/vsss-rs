@@ -12,7 +12,10 @@ pub trait Polynomial<S: Share> {
     /// Create a new polynomial with a size hint
     fn create(size_hint: usize) -> Self;
 
-    /// Generate the polynomial coefficients
+    /// Generate the polynomial coefficients.
+    ///
+    /// Returns [`Error::InvalidSizeRequest`] when the polynomial has no
+    /// coefficients or fewer than `length`.
     fn fill(
         &mut self,
         intercept: &S::Value,
@@ -24,7 +27,10 @@ pub trait Polynomial<S: Share> {
             return Err(Error::InvalidSizeRequest);
         }
         // Ensure intercept is set
-        *repr[0].value_mut() = intercept.clone();
+        *repr
+            .first_mut()
+            .ok_or(Error::InvalidSizeRequest)?
+            .value_mut() = intercept.clone();
 
         // Assign random coefficients. Slot 0 is the intercept (secret).
         //
@@ -42,21 +48,25 @@ pub trait Polynomial<S: Share> {
     }
 
     /// Evaluate the polynomial with the specified `x`, writing the result into `out`.
+    ///
+    /// Only the first `threshold` coefficients take part. When the polynomial
+    /// holds fewer than `threshold` coefficients every stored coefficient is
+    /// used, and a `threshold` of zero evaluates to zero, so this never panics.
     fn evaluate_in_place(&self, x: &S::Identifier, threshold: usize, out: &mut S::Value) {
         let coefficients = self.coefficients();
-        // Compute the polynomial value using Horner's method.
-        let degree = threshold - 1;
-        // b_n = a_n
-        let mut accumulator = coefficients[degree].identifier().clone();
-
-        for i in (0..degree).rev() {
-            // b_{n-1} = a_{n-1} + b_n*x
+        let coefficients = &coefficients[..threshold.min(coefficients.len())];
+        // Horner's method over the identifiers, highest degree first:
+        // b_{n-1} = a_{n-1} + b_n*x, starting from b_n = 0.
+        let mut accumulator = S::Identifier::zero();
+        for coefficient in coefficients.iter().rev() {
             *accumulator *= x.as_ref();
-            *accumulator += coefficients[i].identifier().as_ref();
+            *accumulator += coefficient.identifier().as_ref();
         }
 
         *out = S::Value::from(&accumulator);
-        *out.as_mut() += coefficients[0].value().as_ref();
+        if let Some(constant) = coefficients.first() {
+            *out.as_mut() += constant.value().as_ref();
+        }
     }
 
     /// Evaluate the polynomial with the specified `x`.
@@ -233,21 +243,13 @@ impl<S: Share, P: Polynomial<S>> Drop for ZeroizingPolynomial<S, P> {
 #[cfg(test)]
 mod tests {
     use super::Polynomial;
-    use crate::{Error, IdentifierPrimeField, PrimeFieldShare, Share, ShareElement};
+    use crate::tests::utils::{TestShare, share};
+    use crate::{Error, IdentifierPrimeField, Share, ShareElement};
     use generic_array::{GenericArray, typenum::U3 as GenericU3};
     use hybrid_array::{Array, typenum::U3 as HybridU3};
     use k256::Scalar;
     use rand_core::SeedableRng;
     use std::vec::Vec;
-
-    type TestShare = PrimeFieldShare<Scalar>;
-
-    fn share(identifier: u64, value: u64) -> TestShare {
-        TestShare::with_identifier_and_value(
-            IdentifierPrimeField(Scalar::from(identifier)),
-            IdentifierPrimeField(Scalar::from(value)),
-        )
-    }
 
     #[test]
     fn polynomial_create_works_for_all_storage_backends() {
@@ -280,6 +282,40 @@ mod tests {
         assert_eq!(
             polynomial.fill(&secret, &mut rng, 3),
             Err(Error::InvalidSizeRequest)
+        );
+    }
+
+    #[test]
+    fn polynomial_fill_rejects_empty_storage() {
+        let secret = IdentifierPrimeField(Scalar::from(42u64));
+        let mut rng = rand_chacha::ChaCha8Rng::from_seed([7u8; 32]);
+        let mut empty = <Vec<TestShare> as Polynomial<TestShare>>::create(0);
+        assert_eq!(
+            empty.fill(&secret, &mut rng, 0),
+            Err(Error::InvalidSizeRequest)
+        );
+        assert_eq!(empty.coefficients().len(), 0);
+    }
+
+    #[test]
+    fn polynomial_evaluate_never_panics_on_degenerate_input() {
+        let x = IdentifierPrimeField(Scalar::from(4u64));
+        let empty = <Vec<TestShare> as Polynomial<TestShare>>::create(0);
+        assert_eq!(empty.evaluate(&x, 0), IdentifierPrimeField::zero());
+        assert_eq!(empty.evaluate(&x, 3), IdentifierPrimeField::zero());
+
+        // 5 + 2x + 3x^2 at 4, but only the first two coefficients are
+        // requested, and a threshold of zero contributes nothing.
+        let polynomial = [share(0, 5), share(2, 0), share(3, 0)];
+        assert_eq!(polynomial.evaluate(&x, 0), IdentifierPrimeField::zero());
+        assert_eq!(
+            polynomial.evaluate(&x, 2),
+            IdentifierPrimeField(Scalar::from(13u64))
+        );
+        // A threshold past the stored length uses every coefficient.
+        assert_eq!(
+            polynomial.evaluate(&x, 9),
+            IdentifierPrimeField(Scalar::from(61u64))
         );
     }
 
