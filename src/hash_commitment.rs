@@ -166,7 +166,7 @@ impl CtEq for HashCommitment {
 /// Participant `index` as a field element: the sequential identifier
 /// [`pi_la::split_secret`](crate::pi_la::split_secret) assigns and the
 /// lattice PVSS evaluation point. Shared by both hash-based schemes.
-#[cfg(feature = "curve")]
+#[cfg(feature = "pi-la")]
 pub(crate) fn index_identifier<F: elliptic_curve::PrimeField>(
     index: usize,
 ) -> IdentifierPrimeField<F> {
