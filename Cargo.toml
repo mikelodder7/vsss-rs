@@ -30,15 +30,15 @@ stream = ["alloc", "dep:futures-core"]
 zeroize = ["crypto-bigint?/zeroize", "dep:zeroize"]
 
 [dependencies]
-crypto-bigint = { version = "0.7.11", optional = true }
-ctutils = { version = "0.4.8", default-features = false, features = ["subtle"] }
+crypto-bigint = { version = "0.7.12", optional = true }
+ctutils = { version = "0.4.9", default-features = false, features = ["subtle"] }
 digest = { version = "0.11", default-features = false, optional = true }
-elliptic-curve = { version = "0.14.0", default-features = false, features = ["arithmetic"], optional = true }
-elliptic-curve-tools = { version = "0.3.0", default-features = false, optional = true }
+elliptic-curve = { version = "0.14.3", default-features = false, features = ["arithmetic"], optional = true }
+elliptic-curve-tools = { version = "0.4.0", default-features = false, optional = true }
 ff = { version = "0.14", default-features = false }
 futures-core = { version = "0.3", default-features = false, optional = true }
 generic-array = "1.4"
-hybrid-array = "0.4.13"
+hybrid-array = "0.4.16"
 num-bigint = { version = "0.5", default-features = false, optional = true }
 num-traits = { version = "0.2", default-features = false, optional = true }
 rand_core = { version = "0.10", default-features = false }
@@ -51,14 +51,14 @@ zeroize = { version = "1", features = ["zeroize_derive"], optional = true }
 
 [dev-dependencies]
 bls12_381_plus = { version = "0.10", features = ["expose-fields"] }
-curve25519-dalek = { version = "5.0.0", features = ["digest", "group"] }
+curve25519-dalek = { version = "5.1.0", features = ["digest", "group"] }
 ed25519-dalek = "3.0.0"
-ed448-goldilocks-plus = "0.18.0"
+ed448-goldilocks-plus = "0.18.2"
 hash2curve = "0.14"
 hex = "0.4"
 k256 = { version = "0.14.0", features = ["arithmetic"] }
 p256 = { version = "0.14.0", features = ["arithmetic"] }
-postcard = { version = "1.0", default-features = false, features = ["use-std"] }
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 rand = { version = "0.10", default-features = false, features = ["std", "std_rng", "sys_rng"] }
 rand_chacha = "0.10"
 rand_xorshift = "0.5"
