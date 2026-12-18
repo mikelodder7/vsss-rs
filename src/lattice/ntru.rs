@@ -622,6 +622,36 @@ fn exponent(x: f64) -> i32 {
     ((x.to_bits() >> F64_MANTISSA_BITS) & F64_EXPONENT_MASK) as i32 - F64_EXPONENT_BIAS as i32
 }
 
+/// The FFTs of both top-bit polynomials.
+fn fft_pair(bits: &TopBits) -> Option<(Poly<Complex>, Poly<Complex>)> {
+    Some((
+        Secret::new(fft(&bits.a).ok()?),
+        Secret::new(fft(&bits.b).ok()?),
+    ))
+}
+
+/// Round the quotient `k̂` to integers `k·2^boost`, with `boost` as large
+/// as the `f64 → i64` conversion allows but at most `gap`, and return `k`
+/// with `scale = gap − boost`.
+fn round_quotient(quotient: &[Complex], gap: u32) -> Option<(Poly<i64>, u32)> {
+    // |k̂| ≤ |re| + |im|; `max` compiles to a select.
+    let largest = quotient
+        .iter()
+        .fold(0.0_f64, |m, c| m.max(c.re.abs() + c.im.abs()));
+    let boost = (QUOTIENT_LIMIT - exponent(largest)).max(0) as u32;
+    let boost = ct_min(gap, boost);
+    let mult = pow2(boost);
+    // Saturating conversion: a non-finite quotient clamps instead of
+    // branching and surfaces in the final check.
+    let k = Secret::new(
+        Secret::new(ifft(quotient).ok()?)
+            .iter()
+            .map(|&c| (c * mult).round().clamp(-MAX_ROUNDOFF, MAX_ROUNDOFF) as i64)
+            .collect::<Vec<i64>>(),
+    );
+    Some((k, gap - boost))
+}
+
 /// Babai round-off: subtract `k·(f, g)` from `(F, G)` with
 /// `k = ⌊(F·f* + G·g*) / (f·f* + g·g*)⌉`, a fixed number of times.
 ///
@@ -641,8 +671,7 @@ fn reduce<L: Level>(
     big_g: &mut [L::Large],
 ) -> Option<()> {
     let small = top_bits(f, g, PRECISION);
-    let fa = Secret::new(fft(&small.a).ok()?);
-    let ga = Secret::new(fft(&small.b).ok()?);
+    let (fa, ga) = fft_pair(&small)?;
     // The pass below multiplies by `1/d`, so computing it once gives the
     // same bits as computing it every pass.
     let inv_den = Secret::new(
@@ -659,8 +688,7 @@ fn reduce<L: Level>(
     for _ in 0..L::REDUCE_ITERATIONS {
         let big = top_bits(big_f, big_g, small.shift + PRECISION);
         let gap = big.shift - small.shift;
-        let big_fa = Secret::new(fft(&big.a).ok()?);
-        let big_ga = Secret::new(fft(&big.b).ok()?);
+        let (big_fa, big_ga) = fft_pair(&big)?;
         let quotient = Secret::new(
             big_fa
                 .iter()
@@ -670,22 +698,7 @@ fn reduce<L: Level>(
                 .map(|(((&bf, &bg), (sf, sg)), &inv)| (bf * sf.conj() + bg * sg.conj()).scale(inv))
                 .collect::<Vec<Complex>>(),
         );
-        // |k̂| ≤ |re| + |im|; `max` compiles to a select.
-        let largest = quotient
-            .iter()
-            .fold(0.0_f64, |m, c| m.max(c.re.abs() + c.im.abs()));
-        let boost = (QUOTIENT_LIMIT - exponent(largest)).max(0) as u32;
-        let boost = ct_min(gap, boost);
-        let scale = gap - boost;
-        let mult = pow2(boost);
-        // Saturating conversion: a non-finite quotient clamps instead of
-        // branching and surfaces in the final check.
-        let k = Secret::new(
-            Secret::new(ifft(&quotient).ok()?)
-                .iter()
-                .map(|&c| (c * mult).round().clamp(-MAX_ROUNDOFF, MAX_ROUNDOFF) as i64)
-                .collect::<Vec<i64>>(),
-        );
+        let (k, scale) = round_quotient(&quotient, gap)?;
         sub_scaled(big_f, &f_wide, &k, scale);
         sub_scaled(big_g, &g_wide, &k, scale);
     }

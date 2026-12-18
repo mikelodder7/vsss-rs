@@ -44,6 +44,35 @@ pub type PedersenResultOf<S, V, P> = PedersenResult<
     <P as Pedersen<S, V>>::PedersenVerifierSet,
 >;
 
+/// The Feldman commitments `{g^p_i}` of the secret polynomial and the
+/// Pedersen commitments `{g^p_i + h^b_i}` of it and the blinder polynomial.
+fn pedersen_verifier_sets<P, S, V, FS, PS>(
+    secret_polynomial: &P,
+    blinder_polynomial: &P,
+    threshold: usize,
+    g: V,
+    h: V,
+) -> (FS, PS)
+where
+    P: Polynomial<S>,
+    S: Share,
+    V: ShareVerifier<S>,
+    FS: FeldmanVerifierSet<S, V>,
+    PS: PedersenVerifierSet<S, V>,
+{
+    let feldman_verifier_set: FS = create_feldman_verifier_set(secret_polynomial, threshold, g);
+    let mut pedersen_verifier_set = PS::empty_pedersen_set_with_capacity(threshold, g, h);
+    let pedersen_verifiers = pedersen_verifier_set.blind_verifiers_mut();
+    commit_coefficients(blinder_polynomial, threshold, h, pedersen_verifiers);
+    for (pedersen, feldman) in pedersen_verifiers
+        .iter_mut()
+        .zip(feldman_verifier_set.verifiers())
+    {
+        *pedersen += *feldman;
+    }
+    (feldman_verifier_set, pedersen_verifier_set)
+}
+
 /// A secret sharing scheme that uses Pedersen commitments as verifiers.
 /// See [PedersenVSS](https://www.cs.cornell.edu/courses/cs754/2001fa/129.PDF).
 pub trait Pedersen<S, V>: Shamir<S>
@@ -118,19 +147,14 @@ where
         let blinder_polynomial =
             ZeroizingPolynomial::<S, Self::InnerPolynomial>::random(&blinder, &mut rng, threshold)?;
 
-        // Feldman commitments {g^p_i} and Pedersen commitments {g^p_i + h^b_i}.
-        let feldman_verifier_set: Self::FeldmanVerifierSet =
-            create_feldman_verifier_set(&secret_polynomial, threshold, g);
-        let mut pedersen_verifier_set =
-            Self::PedersenVerifierSet::empty_pedersen_set_with_capacity(threshold, g, h);
-        let pedersen_verifiers = pedersen_verifier_set.blind_verifiers_mut();
-        commit_coefficients(&blinder_polynomial, threshold, h, pedersen_verifiers);
-        for (pedersen, feldman) in pedersen_verifiers
-            .iter_mut()
-            .zip(feldman_verifier_set.verifiers())
-        {
-            *pedersen += *feldman;
-        }
+        let (feldman_verifier_set, pedersen_verifier_set) =
+            pedersen_verifier_sets::<_, S, V, Self::FeldmanVerifierSet, Self::PedersenVerifierSet>(
+                &secret_polynomial,
+                &blinder_polynomial,
+                threshold,
+                g,
+                h,
+            );
 
         let secret_shares: Self::ShareSet =
             create_shares_from_polynomial(&secret_polynomial, threshold, limit, participant_ids)?;

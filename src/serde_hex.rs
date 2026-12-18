@@ -129,18 +129,20 @@ fn decode_hex_into(hex: &str, out: &mut [u8]) -> Result<(), &'static str> {
     if digits.len() / 2 != out.len() {
         return Err("hex string has the wrong length");
     }
-    let nibble = |d: u8| -> Result<u8, &'static str> {
-        match d {
-            b'0'..=b'9' => Ok(d - b'0'),
-            b'a'..=b'f' => Ok(d - b'a' + 10),
-            b'A'..=b'F' => Ok(d - b'A' + 10),
-            _ => Err("hex string has a non-hex character"),
-        }
-    };
     for (byte, pair) in out.iter_mut().zip(digits.as_chunks::<2>().0) {
         *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
     }
     Ok(())
+}
+
+/// The value of one hex digit, either case.
+fn nibble(digit: u8) -> Result<u8, &'static str> {
+    match digit {
+        b'0'..=b'9' => Ok(digit - b'0'),
+        b'a'..=b'f' => Ok(digit - b'a' + 10),
+        b'A'..=b'F' => Ok(digit - b'A' + 10),
+        _ => Err("hex string has a non-hex character"),
+    }
 }
 
 /// Formats bytes as lowercase hex without allocating.
@@ -264,5 +266,114 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(msg.contains("4 bytes"), "{msg}");
+    }
+
+    #[test]
+    fn hex_digits_decode_in_either_case() {
+        let json = r#"{"dynamic":"00ABfF","fixed":"DEADbeef"}"#;
+        assert_eq!(serde_json::from_str::<Fields>(json).unwrap(), sample());
+    }
+
+    #[test]
+    fn decoder_reports_each_malformed_input() {
+        let mut out = [0u8; 2];
+        assert_eq!(
+            super::decode_hex_into("abc", &mut out),
+            Err("hex string has an odd length")
+        );
+        assert_eq!(
+            super::decode_hex_into("ab", &mut out),
+            Err("hex string has the wrong length")
+        );
+        for bad in ["g0ab", "0gab", "ab g", "a\u{e9}b"] {
+            assert_eq!(
+                super::decode_hex_into(bad, &mut out),
+                Err("hex string has a non-hex character"),
+                "{bad}"
+            );
+        }
+        assert_eq!(super::decode_hex_into("09aF", &mut out), Ok(()));
+        assert_eq!(out, [0x09, 0xaf]);
+    }
+
+    #[test]
+    fn fixed_arrays_reject_malformed_hex_and_wrong_types() {
+        for json in [
+            r#"{"dynamic":"00","fixed":"deadbee"}"#,
+            r#"{"dynamic":"00","fixed":"deadbexf"}"#,
+        ] {
+            assert!(serde_json::from_str::<Fields>(json).is_err(), "{json}");
+        }
+        let msg = serde_json::from_str::<Fields>(r#"{"dynamic":"00","fixed":7}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("sequence of 4 bytes"), "{msg}");
+        let msg = serde_json::from_str::<Fields>(r#"{"dynamic":7,"fixed":"deadbeef"}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(msg.contains("hex string or a byte sequence"), "{msg}");
+    }
+
+    #[test]
+    fn byte_strings_decode_and_wrong_byte_lengths_are_errors() {
+        use serde::de::{
+            IntoDeserializer,
+            value::{BorrowedBytesDeserializer, BytesDeserializer, Error},
+        };
+        let bytes: &[u8] = &[0xde, 0xad, 0xbe, 0xef];
+        let fixed: [u8; 4] = super::deserialize(BytesDeserializer::<Error>::new(bytes)).unwrap();
+        assert_eq!(fixed, [0xde, 0xad, 0xbe, 0xef]);
+        let dynamic: Vec<u8> =
+            super::deserialize(BorrowedBytesDeserializer::<Error>::new(bytes)).unwrap();
+        assert_eq!(dynamic, bytes);
+        let owned: Vec<u8> =
+            super::deserialize(serde_bytes_buf(bytes.to_vec()).into_deserializer()).unwrap();
+        assert_eq!(owned, bytes);
+        let owned_fixed: [u8; 4] =
+            super::deserialize(serde_bytes_buf(bytes.to_vec()).into_deserializer()).unwrap();
+        assert_eq!(owned_fixed, [0xde, 0xad, 0xbe, 0xef]);
+        assert!(
+            super::deserialize::<[u8; 4], _>(BytesDeserializer::<Error>::new(&bytes[..3])).is_err()
+        );
+        assert!(
+            super::deserialize::<[u8; 4], _>(
+                serde_bytes_buf(std::vec![1u8; 5]).into_deserializer()
+            )
+            .is_err()
+        );
+    }
+
+    /// A `Deserializer` input that hands the visitor an owned byte buffer.
+    fn serde_bytes_buf(bytes: Vec<u8>) -> ByteBuf {
+        ByteBuf(bytes)
+    }
+
+    /// Owned bytes that deserialize through `visit_byte_buf`.
+    struct ByteBuf(Vec<u8>);
+
+    struct ByteBufDeserializer(Vec<u8>);
+
+    impl<'de> serde::de::IntoDeserializer<'de, serde::de::value::Error> for ByteBuf {
+        type Deserializer = ByteBufDeserializer;
+        fn into_deserializer(self) -> ByteBufDeserializer {
+            ByteBufDeserializer(self.0)
+        }
+    }
+
+    impl<'de> serde::Deserializer<'de> for ByteBufDeserializer {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            v: V,
+        ) -> Result<V::Value, Self::Error> {
+            v.visit_byte_buf(self.0)
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct enum identifier ignored_any
+        }
     }
 }

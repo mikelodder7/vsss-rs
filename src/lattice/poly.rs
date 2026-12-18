@@ -63,13 +63,7 @@ where
 fn product_into<T: Coeff>(a: &[T], b: &[T], out: &mut [T], scratch: &mut [T]) {
     let n = a.len();
     if n != b.len() || n <= KARATSUBA_THRESHOLD || !n.is_multiple_of(2) || scratch.len() < 2 * n {
-        out.iter_mut().for_each(|o| *o = T::zero());
-        for (i, ai) in a.iter().enumerate() {
-            for (o, bj) in out[i..].iter_mut().zip(b) {
-                o.add_assign_ref(&ai.mul_ref(bj));
-            }
-        }
-        return;
+        return schoolbook_into(a, b, out);
     }
     let m = n / 2;
     let (a0, a1) = a.split_at(m);
@@ -94,6 +88,17 @@ fn product_into<T: Coeff>(a: &[T], b: &[T], out: &mut [T], scratch: &mut [T]) {
         .iter_mut()
         .zip(z1.iter())
         .for_each(|(o, mid)| o.add_assign_ref(mid));
+}
+
+/// The full product `a·b` by schoolbook multiplication, into `out` of
+/// length `a.len() + b.len()`.
+fn schoolbook_into<T: Coeff>(a: &[T], b: &[T], out: &mut [T]) {
+    out.iter_mut().for_each(|o| *o = T::zero());
+    for (i, ai) in a.iter().enumerate() {
+        for (o, bj) in out[i..].iter_mut().zip(b) {
+            o.add_assign_ref(&ai.mul_ref(bj));
+        }
+    }
 }
 
 /// Coefficient-wise `out = a + b` for equal-length slices.

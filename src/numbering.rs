@@ -55,16 +55,12 @@ impl<I: ShareIdentifier + Display> Display for ParticipantIdGenerator<'_, I> {
             #[cfg(feature = "random-participant-ids")]
             Self::Random { seed, count } => {
                 write!(f, "Random {{ seed: ")?;
-                for &b in seed {
-                    write!(f, "{:02x}", b)?;
-                }
+                seed.iter().try_for_each(|b| write!(f, "{b:02x}"))?;
                 write!(f, ", count: {} }}", count)
             }
             Self::List { list } => {
                 write!(f, "List {{ list: ")?;
-                for id in list.iter() {
-                    write!(f, "{}, ", id)?;
-                }
+                list.iter().try_for_each(|id| write!(f, "{id}, "))?;
                 write!(f, "}}")
             }
         }

@@ -139,39 +139,50 @@ pub fn gram_schmidt_norm(f: &PolyZ, g: &PolyZ) -> VsssResult<f64> {
 /// [module docs](crate::lattice#security-level).
 pub fn keygen(mut rng: impl CryptoRng) -> VsssResult<(MasterSecretKey, MasterPublicKey)> {
     for _ in 0..MAX_KEYGEN_ATTEMPTS {
-        let f = sample_poly(&mut rng)?;
-        // gcd(R_f, 2^29) = 1 ⇔ R_f odd ⇔ f(1) odd. Checked before `g` is
-        // drawn because it is the cheapest test; a rejected `f` still
-        // advances the RNG past `g`'s draws, so the stream, and the key, are
-        // the same as testing after both are sampled.
-        if f.eval_at_one() % 2 == 0 {
-            skip_poly(&mut rng);
-            continue;
+        if let Some(keys) = keygen_attempt(&mut rng)? {
+            return Ok(keys);
         }
-        let g = sample_poly(&mut rng)?;
-        if gram_schmidt_norm(&f, &g)? > GS_NORM_BOUND {
-            continue;
-        }
-        // `Some` guarantees f·G − g·F = q.
-        let Some((mut big_f, mut big_g)) = ntru::solve(f.coeffs(), g.coeffs(), Q) else {
-            continue;
-        };
-        let big_f = PolyZ::from_coeffs(core::mem::take(&mut *big_f))?;
-        let big_g = PolyZ::from_coeffs(core::mem::take(&mut *big_g))?;
-        let Ok(sampler) = TrapdoorSampler::new(&f, &g, &big_f, &big_g, SIGMA_EXTRACT) else {
-            continue;
-        };
-        let msk = MasterSecretKey {
-            f,
-            g,
-            big_f,
-            big_g,
-            sampler,
-        };
-        let mpk = msk.public_key()?;
-        return Ok((msk, mpk));
     }
     Err(Error::Lattice("key generation exhausted its attempts"))
+}
+
+/// One candidate `(f, g)`: `Ok(None)` when it is rejected, `Ok(Some)` when
+/// it yields a key pair. Every rejection consumes the same RNG draws as an
+/// acceptance up to the point of rejection.
+fn keygen_attempt(
+    mut rng: impl CryptoRng,
+) -> VsssResult<Option<(MasterSecretKey, MasterPublicKey)>> {
+    let f = sample_poly(&mut rng)?;
+    // gcd(R_f, 2^29) = 1 ⇔ R_f odd ⇔ f(1) odd. Checked before `g` is
+    // drawn because it is the cheapest test; a rejected `f` still
+    // advances the RNG past `g`'s draws, so the stream, and the key, are
+    // the same as testing after both are sampled.
+    if f.eval_at_one() % 2 == 0 {
+        skip_poly(&mut rng);
+        return Ok(None);
+    }
+    let g = sample_poly(&mut rng)?;
+    if gram_schmidt_norm(&f, &g)? > GS_NORM_BOUND {
+        return Ok(None);
+    }
+    // `Some` guarantees f·G − g·F = q.
+    let Some((mut big_f, mut big_g)) = ntru::solve(f.coeffs(), g.coeffs(), Q) else {
+        return Ok(None);
+    };
+    let big_f = PolyZ::from_coeffs(core::mem::take(&mut *big_f))?;
+    let big_g = PolyZ::from_coeffs(core::mem::take(&mut *big_g))?;
+    let Ok(sampler) = TrapdoorSampler::new(&f, &g, &big_f, &big_g, SIGMA_EXTRACT) else {
+        return Ok(None);
+    };
+    let msk = MasterSecretKey {
+        f,
+        g,
+        big_f,
+        big_g,
+        sampler,
+    };
+    let mpk = msk.public_key()?;
+    Ok(Some((msk, mpk)))
 }
 
 #[cfg(test)]

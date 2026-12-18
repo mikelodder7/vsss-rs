@@ -161,16 +161,9 @@ where
 }
 
 impl<F: PrimeField> PiLaProof<F> {
-    /// Check `share` against this proof using hash `D`.
-    ///
-    /// `threshold` is the number of shares the caller expects to need for
-    /// reconstruction. It must come from the caller, not the proof, or a
-    /// dealer could hide a higher-degree polynomial.
-    pub fn verify_share<D, S>(&self, threshold: usize, share: &S) -> VsssResult<()>
-    where
-        D: Digest,
-        S: Share<Identifier = IdentifierPrimeField<F>, Value = IdentifierPrimeField<F>>,
-    {
+    /// Reject a proof whose sizes, digest lengths, or identifiers do not fit
+    /// `threshold` and `D`, before any value is checked.
+    fn check_shape<D: Digest>(&self, threshold: usize) -> VsssResult<()> {
         check_params(threshold, self.commitments.len())?;
         if self.z.len() != threshold {
             return Err(Error::InvalidShare);
@@ -182,7 +175,20 @@ impl<F: PrimeField> PiLaProof<F> {
         {
             return Err(Error::InvalidShare);
         }
-        validate_identifiers(self.commitments.iter().map(|c| &c.identifier))?;
+        validate_identifiers(self.commitments.iter().map(|c| &c.identifier))
+    }
+
+    /// Check `share` against this proof using hash `D`.
+    ///
+    /// `threshold` is the number of shares the caller expects to need for
+    /// reconstruction. It must come from the caller, not the proof, or a
+    /// dealer could hide a higher-degree polynomial.
+    pub fn verify_share<D, S>(&self, threshold: usize, share: &S) -> VsssResult<()>
+    where
+        D: Digest,
+        S: Share<Identifier = IdentifierPrimeField<F>, Value = IdentifierPrimeField<F>>,
+    {
+        self.check_shape::<D>(threshold)?;
         let commitment = self
             .commitments
             .iter()

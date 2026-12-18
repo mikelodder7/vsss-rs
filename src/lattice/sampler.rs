@@ -59,6 +59,30 @@ enum LdlTree {
     },
 }
 
+/// One FFT coefficient of `L10 = G01* / G00`.
+fn l10(c: &Complex, d: f64) -> Complex {
+    c.conj().scale(1.0 / d)
+}
+
+/// `D11 = G11 − G10·G00⁻¹·G01 = G11 − |G01|² / G00`. Fails unless `G00` and
+/// `D11` are finite and positive, which is positive definiteness.
+fn schur_complement(g00: &[f64], g01: &[Complex], g11: &[f64]) -> VsssResult<Secret<Vec<f64>>> {
+    let d11 = Secret::new(
+        g11.iter()
+            .zip(g01.iter().zip(g00))
+            .map(|(&a, (c, &d))| a - c.norm_sq() / d)
+            .collect::<Vec<f64>>(),
+    );
+    if g00
+        .iter()
+        .chain(d11.iter())
+        .any(|&d| !(d.is_finite() && d > 0.0))
+    {
+        return Err(Error::Lattice("degenerate trapdoor"));
+    }
+    Ok(d11)
+}
+
 impl LdlTree {
     /// Factor the self-adjoint Gram matrix `[[g00, g01], [g01*, g11]]`
     /// (`g00` and `g11` are real in the FFT domain) for width `sigma`.
@@ -72,36 +96,40 @@ impl LdlTree {
         sigma: f64,
         roots: &[Complex],
     ) -> VsssResult<Self> {
-        // D11 = G11 − G10·G00⁻¹·G01 = G11 − |G01|² / G00.
-        let d11 = Secret::new(
-            g11.iter()
-                .zip(g01.iter().zip(g00))
-                .map(|(&a, (c, &d))| a - c.norm_sq() / d)
-                .collect::<Vec<f64>>(),
-        );
-        if g00
-            .iter()
-            .chain(d11.iter())
-            .any(|&d| !(d.is_finite() && d > 0.0))
-        {
-            return Err(Error::Lattice("degenerate trapdoor"));
+        let d11 = schur_complement(g00, g01, g11)?;
+        match (g00, g01, d11.as_slice()) {
+            ([d00], [g01], [d11]) => Self::leaf(*d00, g01, *d11, sigma),
+            _ => Self::node(g00, g01, &d11, sigma, roots),
         }
-        let l10 = |c: &Complex, d: f64| c.conj().scale(1.0 / d);
-        Ok(match (g00, g01, d11.as_slice()) {
-            ([d00], [g01], [d11]) => Self::Leaf {
-                l10: l10(g01, *d00),
-                widths: [
-                    SamplerZ::new(sigma / d00.sqrt())?,
-                    SamplerZ::new(sigma / d11.sqrt())?,
-                ],
-            },
-            _ => Self::Node {
-                l10: g01.iter().zip(g00).map(|(c, &d)| l10(c, d)).collect(),
-                children: Box::new([
-                    Self::split(g00, sigma, roots)?,
-                    Self::split(&d11, sigma, roots)?,
-                ]),
-            },
+    }
+
+    /// The leaf `[[d00, g01], [g01*, d11]]` with its two integer samplers of
+    /// widths `σ/√d00` and `σ/√d11`.
+    fn leaf(d00: f64, g01: &Complex, d11: f64, sigma: f64) -> VsssResult<Self> {
+        Ok(Self::Leaf {
+            l10: l10(g01, d00),
+            widths: [
+                SamplerZ::new(sigma / d00.sqrt())?,
+                SamplerZ::new(sigma / d11.sqrt())?,
+            ],
+        })
+    }
+
+    /// An inner node: `L10 = G01* / G00` and the trees of `D00 = G00` and
+    /// `D11`, each split over the half-size ring.
+    fn node(
+        g00: &[f64],
+        g01: &[Complex],
+        d11: &[f64],
+        sigma: f64,
+        roots: &[Complex],
+    ) -> VsssResult<Self> {
+        Ok(Self::Node {
+            l10: g01.iter().zip(g00).map(|(c, &d)| l10(c, d)).collect(),
+            children: Box::new([
+                Self::split(g00, sigma, roots)?,
+                Self::split(d11, sigma, roots)?,
+            ]),
         })
     }
 

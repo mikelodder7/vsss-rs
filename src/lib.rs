@@ -186,6 +186,8 @@ use std::vec::Vec;
 /// Macros for creating VSSS implementations
 #[macro_use]
 pub mod macros;
+#[macro_use]
+mod binary_field;
 #[cfg(test)]
 pub(crate) mod tests;
 
