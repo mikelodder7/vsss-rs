@@ -81,6 +81,25 @@ jobs:
           toolchain: stable
       - run: cargo check ${{ matrix.args }} --lib
 
+  no-std-target:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no-default
+            args: --no-default-features
+          - name: alloc
+            args: --no-default-features --features alloc
+    name: no-std-target (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: thumbv7em-none-eabihf
+      - run: cargo check ${{ matrix.args }} --lib --target thumbv7em-none-eabihf
+
   feature-powerset:
     runs-on: ubuntu-latest
     steps:
