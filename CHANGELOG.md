@@ -27,6 +27,7 @@
 - **Breaking:** under the `zeroize` feature, `Share` and `ShareElement` now require `zeroize::Zeroize` (via the new `ShareZeroize` marker trait). Custom share or element types must implement `Zeroize`.
 - `IdentifierPrimeField<F>` and `ValueGroup<G>` now implement `DefaultIsZeroes` (and so `Zeroize`) for any `F`/`G`, not only when the inner type does.
 - `IdentifierBigUint` and `IdentifierBoxedUint` now implement `Zeroize`. The `BigUint` wipe is best-effort because `num-bigint` has no zeroize support.
+- Fixed `no_std` builds for targets without a standard library: `subtle` is now a dependency without its default features, and the `std` feature enables `subtle/std`. CI checks `thumbv7em-none-eabihf`.
 
 ## 6.0.0 - 2026-07-30
 

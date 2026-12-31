@@ -25,7 +25,7 @@ pi-la = ["alloc", "curve", "hash-commitment"]
 primitive = ["dep:num-traits"]
 random-participant-ids = ["dep:sha3", "dep:shake"]
 serde = ["dep:serde", "crypto-bigint?/serde", "generic-array/serde", "hybrid-array/serde"]
-std = ["alloc", "num-bigint?/std", "num-traits?/std", "rand/std", "serde?/std", "elliptic-curve?/std", "elliptic-curve-tools?/std"]
+std = ["alloc", "subtle/std", "num-bigint?/std", "num-traits?/std", "rand/std", "serde?/std", "elliptic-curve?/std", "elliptic-curve-tools?/std"]
 stream = ["alloc", "dep:futures-core"]
 zeroize = ["crypto-bigint?/zeroize", "dep:zeroize"]
 
@@ -45,7 +45,7 @@ rand_core = { version = "0.10", default-features = false }
 serde = { version = "1.0", default-features = false, features = ["derive"], optional = true }
 sha3 = { version = "0.12", default-features = false, optional = true }
 shake = { version = "0.1", default-features = false, optional = true }
-subtle = { version = "2.6" }
+subtle = { version = "2.6", default-features = false }
 thiserror = { version = "2", default-features = false }
 zeroize = { version = "1", features = ["zeroize_derive"], optional = true }
 
